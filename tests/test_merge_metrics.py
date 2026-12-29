@@ -494,32 +494,68 @@ class TestMergeMetricsCLI(unittest.TestCase):
                 self.assertEqual(output, "INVALID\n")
                 self.assertEqual(err, "")
 
-    def test_main_sum_exceeds_int_max_str_digits_outputs_only_invalid(
-        self,
-    ) -> None:
+    def test_main_sum_exceeds_int_max_str_digits_succeeds(self) -> None:
         get_limit = getattr(sys, "get_int_max_str_digits", None)
-        if get_limit is None:
+        set_limit = getattr(sys, "set_int_max_str_digits", None)
+        if get_limit is None or set_limit is None:
             self.skipTest("sys.get_int_max_str_digits is unavailable")
         limit = get_limit()
         if limit <= 0:
             self.skipTest("int_max_str_digits limit is disabled")
 
         digits = "6" + "0" * (limit - 1)
+        expected_messages = 2 * int(digits)
+        expected_messages_str = "12" + "0" * (limit - 1)
         batch = (
             f'{{"members":1,"sessions":1,"messages":{digits},'
             '"peerMessages":0,"pending":0}'
         )
         self.assertTrue(validate(batch))
         merged = merge_metrics([batch, batch])
-        self.assertEqual(merged["messages"], 2 * int(digits))
+        self.assertEqual(merged["messages"], expected_messages)
 
         code, output, err = _run_main(f"{batch}\n{batch}\n")
-        self.assertEqual(code, 1)
-        self.assertEqual(output, "INVALID\n")
+        self.assertEqual(code, 0)
         self.assertEqual(err, "")
+        self.assertEqual(get_limit(), limit)
+        self.assertTrue(output.endswith("\n"))
+        lines = output.splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(
+            json.loads(lines[0], parse_int=str),
+            {
+                "members": "2",
+                "sessions": "2",
+                "messages": expected_messages_str,
+                "peerMessages": "0",
+                "pending": "0",
+            },
+        )
+
+        set_limit(0)
+        try:
+            self.assertTrue(validate(lines[0]))
+            parsed = json.loads(lines[0])
+        finally:
+            set_limit(limit)
+
+        self.assertEqual(
+            parsed,
+            {
+                "members": 2,
+                "sessions": 2,
+                "messages": expected_messages,
+                "peerMessages": 0,
+                "pending": 0,
+            },
+        )
+        for value in parsed.values():
+            self.assertIs(type(value), int)
 
     def test_main_serialization_errors_output_only_invalid(self) -> None:
         valid = _make_batch(1, 2, 3, 1, 1)
+        get_limit = getattr(sys, "get_int_max_str_digits", None)
+        previous_limit = get_limit() if get_limit is not None else None
         errors: list[Exception] = [
             ValueError("serialization failed"),
             TypeError("not JSON serializable"),
@@ -534,6 +570,8 @@ class TestMergeMetricsCLI(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertEqual(output, "INVALID\n")
                 self.assertEqual(err, "")
+                if get_limit is not None:
+                    self.assertEqual(get_limit(), previous_limit)
 
     def test_main_stdin_read_errors(self) -> None:
         errors: list[Exception] = [
