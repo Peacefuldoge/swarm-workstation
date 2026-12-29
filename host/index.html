@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>联合协作 · 蜂群工作台</title>
+<link rel="stylesheet" href="host.css">
+<link rel="icon" href="data:,">
+<script src="host.js" defer></script>
+<main>
+  <header><h1>联合协作</h1><span id="status">连接中</span></header>
+  <fieldset>
+    <label for="goal">共同目标</label>
+    <textarea id="goal" rows="3" maxlength="1200" placeholder="例如，分别估算和复核两种方案的成本，直接交换假设，再汇总差异。"></textarea>
+    <div id="team"></div>
+    <div class="row"><button id="add">＋ 添加成员</button><button id="remove">移除末位</button></div>
+    <p>仅文字任务。目标与分工会发给所选客户端，成员可定向交换消息，报告发给主控。每批最多 3 轮成员协作，可能产生费用。切换配置在下批生效。</p>
+    <button id="start">开始协作</button>
+  </fieldset>
+  <button id="cancel" hidden>取消当前协作</button>
+  <p id="error" role="alert"></p>
+  <article id="result" aria-live="polite"></article>
+</main>
+<iframe src="panel/" title="协作图、消息与工作流"></iframe>
+<template>
+  <section>
+    <div class="row"><strong></strong><input aria-label="职责" maxlength="32"></div>
+    <div class="row"><select aria-label="客户端"></select><button>检测模型</button></div>
+    <div class="row"><select aria-label="模型"></select><select aria-label="思考强度"></select></div>
+    <small></small>
+  </section>
+</template>
+</html>

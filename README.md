@@ -1,5 +1,7 @@
 # Swarm Workstation · 蜂群工作台
 
+**[独立联合协作入口](host/README.md)** 可搭配 Swarm Bridge 运行。选择 DeepSeek Harness、Antigravity、Codex 或本机兼容模型担任主控和成员，在同一张协作图里查看分工、定向消息和结果。此入口需单独启动，不影响下方纯 Python 的原生技能。
+
 在 Codex 里运行多智能体任务，并在对话右侧查看谁在做什么、哪些成员交换了消息、哪些任务需要返工。一个 `native-swarm` 技能目录同时包含协作规则和本机工作台，无需安装 Swarm 插件。
 
 **[安装技能](#安装) · [试用演示](#先看演示) · [使用与排查](docs/guide.md) · [下载 v0.1.0 源码包](https://github.com/Peacefuldoge/swarm-workstation/archive/refs/tags/v0.1.0.zip)**

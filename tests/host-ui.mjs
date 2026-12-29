@@ -1,0 +1,40 @@
+// Run with the Bridge dev dependencies installed. No model calls.
+import {createRequire} from 'node:module';
+import {join} from 'node:path';
+import {strict as assert} from 'node:assert';
+import {serve} from '../host/server.mjs';
+const {chromium}=createRequire(join(process.env.SWARM_BRIDGE_HOME,'package.json'))('playwright-core');
+const errors=[];
+const host=await serve({
+  list:['deepseek','antigravity','codex','local'].map(id=>({id,name:id})),
+  probe:async(id,model)=>({models:['one','two'],model:model||'one',efforts:model==='two'?['high']:['low'],source:id}),
+  scrub:String,validate(){},
+  async turn(spec,prompt){
+    const body=JSON.parse(prompt.split('\n').at(-1));
+    if(body.members)return '{"M1":"分析","M2":"验证"}';
+    if(body.reports)return '已同步';
+    if(body.job==='分析')return '{"report":"结论","messages":[{"to":"M2","text":"请核算"}]}';
+    return '{"report":"已验证","messages":[]}';
+  }
+});
+let browser;
+try {
+  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE});
+  const page=await browser.newPage({viewport:{width:1360,height:930}});
+  page.setDefaultTimeout(8000);
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(host.url);
+  await page.fill('#goal','对照验证');
+  for(const button of await page.locator('#team button').all())await button.click();
+  await page.locator('[aria-label="模型"]').first().selectOption('two');
+  await page.locator('[aria-label="思考强度"]').first().selectOption('high');
+  await page.click('#start');
+  await page.getByText('已同步',{exact:true}).waitFor();
+  const panel=page.frameLocator('iframe');
+  await panel.locator('.edge.peer').first().click();
+  await panel.getByText('请核算',{exact:false}).first().waitFor();
+  await panel.locator('[data-tab="flow"]').click();
+  assert.equal(await panel.locator('.bar').count(),3);
+  assert.deepEqual(errors,[]);
+  console.log('Model change, peer message and timeline verified');
+} finally {await browser?.close();host.close();}
