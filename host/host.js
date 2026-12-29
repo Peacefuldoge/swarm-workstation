@@ -51,12 +51,32 @@ function add(list,preferred,role){
     return {id:client.value,model:model.value,effort:effort.value,role:input.value};
   }});
 }
+let selected='',currentId,version=0;
+const names={idle:'待命',running:'协作中',done:'已汇总',failed:'执行失败',stop:'已取消',paused:'已暂停',archive:'只读快照'};
 async function refresh(){
-  const {status,result}=await api('status');
-  $('status').textContent=({idle:'待命',running:'协作中',done:'已汇总',failed:'执行失败',stop:'已取消'})[status];
-  document.querySelector('fieldset').disabled=status==='running';
-  $('cancel').hidden=status!=='running';
+  const ticket=++version;
+  const [state,history]=await Promise.all([api('status'+(selected?'?id='+selected:'')),api('history')]);
+  if(ticket!==version)return;
+  const {status,result,running,id,sessions}=state;
+  currentId=id;
+  $('status').textContent=names[status];
+  const options=history.map(t=>new Option(new Date(t.start).toLocaleString()+' · '+names[t.status]+' · '+t.title,t.id));
+  if($('history').dataset.version!==JSON.stringify(history)){
+    $('history').replaceChildren(new Option('当前批次',''),...options);
+    $('history').value=selected;
+    $('history').dataset.version=JSON.stringify(history);
+  }
+  $('connections').textContent=Object.entries(sessions).map(([k,n])=>(k==='lead'?'主控':k)+' · '+n+' 次会话').join('   ');
+  document.querySelector('fieldset').disabled=running;
+  $('cancel').hidden=$('pause').hidden=status!=='running';
+  $('resume').hidden=running||!['paused','failed'].includes(status);
   $('result').textContent=result;
+}
+function view(id){
+  selected=id;
+  $('history').value=id;
+  document.querySelector('iframe').src='panel/'+(id?'?id='+id:'');
+  return refresh();
 }
 const fail=e=>{$('error').textContent=e.message;};
 async function init(){
@@ -70,11 +90,22 @@ async function init(){
     $('error').textContent='';
     try{
       await api('start',{team:rows.map(r=>r.read()),goal:$('goal').value});
-      await refresh();
+      await view('');
     }catch(e){fail(e);}
   };
-  $('cancel').onclick=()=>api('cancel',{}).then(refresh).catch(fail);
+  $('history').onchange=()=>view($('history').value).catch(fail);
+  for(const action of ['cancel','pause','resume'])$(action).onclick=async()=>{
+    if(action==='resume'&&!confirm('将用原模型重新建立会话，可能重新提交中断的请求并产生费用。继续吗？'))return;
+    try{
+      $('error').textContent='';
+      $(action).disabled=true;
+      await api(action,{id:currentId});
+      await view('');
+    }catch(e){fail(e);}
+    finally{$(action).disabled=false;}
+  };
+  new EventSource('events').onmessage=()=>refresh().catch(fail);
   await refresh();
-  setInterval(()=>refresh().catch(fail),1500);
+  setInterval(()=>refresh().catch(fail),10000);
 }
 init().catch(fail);

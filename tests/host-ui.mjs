@@ -33,8 +33,12 @@ try {
   const panel=page.frameLocator('iframe');
   await panel.locator('.edge.peer').first().click();
   await panel.getByText('请核算',{exact:false}).first().waitFor();
+  await panel.getByText('已处理',{exact:true}).first().waitFor();
   await panel.locator('[data-tab="flow"]').click();
   assert.equal(await panel.locator('.bar').count(),3);
+  await page.selectOption('#history',{index:1});
+  await panel.locator('.edge.peer').first().waitFor();
+  assert.match(await page.locator('#history').inputValue(),/^[a-f0-9-]{36}$/);
   assert.deepEqual(errors,[]);
   console.log('Model change, peer message and timeline verified');
 } finally {await browser?.close();host.close();}

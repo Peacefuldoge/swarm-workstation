@@ -8,14 +8,19 @@
 <script src="host.js" defer></script>
 <main>
   <header><h1>联合协作</h1><span id="status">连接中</span></header>
+  <label for="history">任务记录</label>
+  <select id="history"><option value="">当前批次</option></select>
+  <p id="connections"></p>
+  <button id="resume" hidden>从检查点继续</button>
   <fieldset>
     <label for="goal">共同目标</label>
     <textarea id="goal" rows="3" maxlength="1200" placeholder="例如，分别估算和复核两种方案的成本，直接交换假设，再汇总差异。"></textarea>
     <div id="team"></div>
     <div class="row"><button id="add">＋ 添加成员</button><button id="remove">移除末位</button></div>
-    <p>仅文字任务。目标与分工会发给所选客户端，成员可定向交换消息，报告发给主控。每批最多 3 轮成员协作，可能产生费用。切换配置在下批生效。</p>
+    <p>仅文字任务，每名成员最多处理 3 次。成员可直接交换消息，报告发给主控。任务与消息保存在本机，调用可能产生费用。配置在下批生效。</p>
     <button id="start">开始协作</button>
   </fieldset>
+  <button id="pause" hidden>暂停并保存</button>
   <button id="cancel" hidden>取消当前协作</button>
   <p id="error" role="alert"></p>
   <article id="result" aria-live="polite"></article>

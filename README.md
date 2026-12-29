@@ -1,6 +1,34 @@
 # Swarm Workstation · 蜂群工作台
 
-**[独立联合协作入口](host/README.md)** 可搭配 Swarm Bridge 运行。选择 DeepSeek Harness、Antigravity、Codex 或本机兼容模型担任主控和成员，在同一张协作图里查看分工、定向消息和结果。此入口需单独启动，不影响下方纯 Python 的原生技能。
+## v0.2.0 联合工作台
+
+在浏览器里选择主控和 2–4 名成员。DeepSeek Harness、Antigravity、Codex 和本机兼容模型都可以担任主控。每个角色在当前批次复用一个会话，收到消息后独立工作。协作图实时显示投递和处理状态，SQLite 保留任务与回放。无需先打开 Codex 对话。
+
+### 安装和启动
+
+需要 Git、Node.js 22.16 或更高版本（含 npm 和内置 node:sqlite）、现代浏览器，以及所选模型的客户端和使用权限。两仓库的版本分支需配套使用。在空的父目录运行以下命令。Windows PowerShell 若限制 npm 脚本，可用 npm.cmd。
+
+```sh
+git clone --branch release/v0.2.0 https://github.com/Peacefuldoge/swarm-bridge.git
+git clone --branch release/v0.2.0 https://github.com/Peacefuldoge/swarm-workstation.git
+cd swarm-bridge
+npm ci --omit=dev --ignore-scripts
+cd ../swarm-workstation
+node host/server.mjs
+```
+
+在浏览器打开终端打印的私有地址，逐行点击「检测模型」，选择模型和思考强度，输入共同目标后启动。再次启动只需在工作台目录执行 `node host/server.mjs`。按 Ctrl+C 结束服务。两仓库不相邻时，把 `SWARM_BRIDGE_HOME` 设为 Bridge 仓库的绝对路径。
+
+| 客户端 | 准备工作 |
+| --- | --- |
+| DeepSeek | 安装并登录 DeepSeek Harness，选择可用的账户模型。API 模型另需配置密钥。 |
+| Antigravity | 安装支持 ACP 的 agy CLI 并执行 `agy login`。 |
+| Codex | 安装支持 `codex app-server --stdio` 的 CLI，运行 `codex login` 并先启动一次 Codex 生成模型缓存。 |
+| 本机 Qwen 等 | 启动兼容 OpenAI 的本机服务，默认连接 http://127.0.0.1:11434/v1。 |
+
+默认数据库为 `.swarm-local/tasks.sqlite`，含明文任务、消息和结果。不要上传或共享。重启后从「任务记录」选择暂停的任务，点击「从检查点继续」。未确认的请求可能再次计费。独立运行的 Bridge 可通过同一个绝对路径 `SWARM_DB` 保存只读快照。[客户端设置、历史记录和验证方法](host/README.md)
+
+## Codex 原生技能（可单独使用）
 
 在 Codex 里运行多智能体任务，并在对话右侧查看谁在做什么、哪些成员交换了消息、哪些任务需要返工。一个 `native-swarm` 技能目录同时包含协作规则和本机工作台，无需安装 Swarm 插件。
 

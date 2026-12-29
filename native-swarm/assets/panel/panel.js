@@ -2,6 +2,7 @@
   'use strict';
   const $=id=>document.getElementById(id);
   const ROOT='/root';
+  const federated=document.documentElement.hasAttribute('data-federated');
   const glyphs={
     graph:'M5 10h14M12 5v5M5 10v5M19 10v5M12 10v5 M9 2h6v4H9z M2 15h6v6H2z M16 15h6v6h-6z M10 15h4v6h-4z',
     more:'M5 12h.1m6.9 0h.1m6.9 0h.1 M6 12a1 1 0 1 1-2 0 1 1 0 1 1 2 0m7 0a1 1 0 1 1-2 0 1 1 0 1 1 2 0m7 0a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
@@ -205,7 +206,8 @@
   const isMember=(e,key)=>e.who===key||e.to===key;
   function eventText(e){
     if(e.published>snap.moment)e={...e,source:'metadata',text:''};
-    const origin=e.source==='handoff'?tag('成员摘要','summary'):e.source==='summary'?tag('协作摘要','summary'):e.source==='visible'?tag('公开节选'):'';
+    const origin=e.messageId?tag(e.ack&&e.ack<=snap.moment?'已处理':'待确认','summary'):
+      e.source==='handoff'?tag('成员摘要','summary'):e.source==='summary'?tag('协作摘要','summary'):e.source==='visible'?tag('公开节选'):'';
     const info=e.text||({message:'仅有收发记录，正文不可见。',start:'已接收分工，开始执行。',resume:'已唤回，继续执行任务。',done:'任务已结束，暂无公开交付文字。',stop:'此任务已中止。',failed:'任务执行失败。'}[e.kind]||'');
     if(info.length>98){
       return `<details class="event-text"><summary>${origin}<span class="preview">${esc(info.slice(0,86))}…</span><span class="reduce">收起</span></summary>${esc(info)}</details>`;
@@ -372,6 +374,11 @@
     if(change)announce('已载入 '+run.title);
     choose(run,change);
   }
+  let pendingPush=false;
+  if(federated&&!location.search)new EventSource('../events').onmessage=()=>{
+    if(loading)pendingPush=true;
+    else pull();
+  };
   async function pull(manual=false){
     if(loading||stopped)return;
     loading=true;
@@ -380,7 +387,7 @@
     try{
       const headers={'X-Swarm-View':'1'};
       if(etag&&!manual)headers['If-None-Match']=etag;
-      const res=await fetch('state',{headers,cache:'no-store',signal:abort.signal});
+      const res=await fetch('state'+(federated?location.search:''),{headers,cache:'no-store',signal:abort.signal});
       if(res.status!==304&&!res.ok)throw new Error('Unavailable');
       if(stopped)return;
       if(res.status!==304){
@@ -402,6 +409,7 @@
       if(snap)frame();
     }finally{
       clearTimeout(expiry);loading=false;$('refresh').classList.remove('pending');
+      if(pendingPush){pendingPush=false;queueMicrotask(()=>pull());}
     }
   }
   function about(show){

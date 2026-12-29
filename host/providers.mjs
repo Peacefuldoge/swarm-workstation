@@ -27,7 +27,7 @@ export function localApi(base) {
 
 export async function providers() {
   const {settings} = await load('config');
-  const {Engine, dispatch} = await load('engine');
+  const {resident} = await load('resident');
   const {runAcp} = await load('acp');
   const {scrub} = await load('process');
   const config = settings({file:env.SWARM_BRIDGE_CONFIG});
@@ -93,43 +93,28 @@ export async function providers() {
       throw Error('请重新检测模型和思考强度');
   }
 
-  // Each turn goes through Bridge's existing isolation, timeout and cancellation paths.
-  async function turn(spec,prompt,signal) {
+  function open(spec,onSession) {
     validate(spec);
-    const {id,model,effort} = spec;
-    const engine = new Engine(config, async ctx=>{
-      ctx.approve = async()=>false;
-      if (id==='local') {
-        const data = await api('/chat/completions',ctx.signal,{
-          model,stream:false,...(effort && {reasoning_effort:effort}),
-          messages:[{role:'user',content:ctx.prompt}]
+    const {id,model,effort}=spec;
+    if (id!=='local') return resident({provider:registry.get(id),model,effort,onSession,
+      timeoutMs:config.timeoutMs});
+    const history=[];
+    return {
+      async ask(prompt,signal){
+        if (!history.length) onSession('local');
+        const input={role:'user',content:prompt};
+        const data=await api('/chat/completions',AbortSignal.any([signal,AbortSignal.timeout(config.timeoutMs)]),{
+          model,stream:false,...(effort && {reasoning_effort:effort}),messages:[...history,input]
         });
-        const answer = data.choices?.[0];
-        if (answer?.finish_reason !== 'stop' || typeof answer.message?.content !== 'string')
+        const answer=data.choices?.[0];
+        const text=answer?.message?.content;
+        if(answer?.finish_reason!=='stop'||typeof text!=='string'||!text.trim()||text.length>64000)
           throw Error('本机模型未完整交付');
-        ctx.write(answer.message.content);
-        return;
-      }
-      if (effort && ctx.effort!==effort) throw Error('请升级 Bridge 后再选择思考强度');
-      await dispatch(ctx);
-    });
-    const cancel = ()=>void engine.stop();
-    signal.throwIfAborted();
-    signal.addEventListener('abort',cancel,{once:true});
-    try {
-      const task = await engine.start({provider:id,model,effort:effort||undefined,prompt,title:'协作回合',workspace:'scratch'});
-      await engine.wait(task,config.timeoutMs+5000,signal);
-      signal.throwIfAborted();
-      const row = engine.get(task);
-      if (row.status!=='succeeded' || row.truncated || !row.output.trim())
-        throw Error(row.error || '回合未完整交付');
-      return scrub(row.output,64000);
-    } finally {
-      signal.removeEventListener('abort',cancel);
-      await engine.stop();
-      for (const t of engine.tasks.values()) if (t.cwd && t.workspace==='scratch')
-        await rmdir(t.cwd).catch(()=>{});
-    }
+        history.push(input,{role:'assistant',content:text});
+        return scrub(text,64000);
+      },
+      async close(){history.length=0;}
+    };
   }
-  return {list,probe,turn,validate,scrub};
+  return {list,probe,open,validate,scrub};
 }

@@ -1,7 +1,8 @@
 import {createServer} from 'node:http';
 import {randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {pathToFileURL} from 'node:url';
+import {pathToFileURL,fileURLToPath} from 'node:url';
+import {store} from './store.mjs';
 import {providers} from './providers.mjs';
 import {startTeam} from './team.mjs';
 
@@ -9,16 +10,24 @@ const asset = path => readFileSync(new URL(path,import.meta.url),'utf8');
 const panel = '../native-swarm/assets/panel/';
 const pages = new Map([
   ['',asset('index.html')],['host.css',asset('host.css')],['host.js',asset('host.js')],
-  ['panel/',asset(panel+'index.html').replace(' · Codex',' · 联合协作')
+  ['panel/',asset(panel+'index.html').replace('<html ','<html data-federated ').replace(' · Codex',' · 联合协作')
     .replace(/<section id="about"[^>]*>[\s\S]*?<\/section>/,
       '<section id="about" hidden class="info">本机联合协作 · 仅显示本次分工、定向消息和交付。<span id="checked"></span><button id="closeAbout">收起</button><button hidden id="shutdown"></button></section>')],
   ['panel/panel.js',asset(panel+'panel.js').replace('等待本对话启动蜂群','等待派发任务')
-    .replace('每 2 秒检查本机记录 · 可见性受事件落盘时间影响','每 2 秒同步本机协作事件')],
+    .replace('每 2 秒检查本机记录 · 可见性受事件落盘时间影响','实时同步 · 断线后定时刷新')],
   ['panel/panel.css',asset(panel+'panel.css')]
 ]);
 
-export async function serve(runtime) {
-  let current,origin;
+export async function serve(runtime,file=':memory:') {
+  const db=store(file);
+  let current,origin,busy=false,closing=false;
+  const clients=new Set();
+  function persist(state){
+    db.save(state);
+    for(const res of clients)res.write('data: '+state.run.sequence+'\n\n');
+  }
+  const latest=db.list().find(t=>t.status!=='archive');
+  if(latest)current={run:db.read(latest.id).run};
   const prefix='/'+randomBytes(24).toString('hex')+'/';
   const server=createServer(async(req,res)=>{
     res.setHeader('Cache-Control','no-store');
@@ -31,7 +40,8 @@ export async function serve(runtime) {
     };
     if ('http://'+req.headers.host!==origin || !req.url.startsWith(prefix) ||
         (req.headers.origin && req.headers.origin!==origin)) return json({},403);
-    const route=req.url.slice(prefix.length);
+    const [route,query]=req.url.slice(prefix.length).split('?');
+    const selected=new URLSearchParams(query).get('id');
     try {
       if (req.method==='GET') {
         if (pages.has(route)) {
@@ -40,14 +50,24 @@ export async function serve(runtime) {
           return res.end(pages.get(route));
         }
         if (route==='providers') return json(runtime.list);
+        if (route==='events') {
+          res.writeHead(200,{'Content-Type':'text/event-stream','Connection':'keep-alive'});
+          res.write(': connected\n\n');
+          clients.add(res);
+          res.on('close',()=>clients.delete(res));
+          return;
+        }
+        if(route==='history')return json(db.list());
+        const view=selected?db.read(selected)?.run:current?.run;
         if (route==='panel/state' && req.headers['x-swarm-view']==='1') {
-          if (!current) return json({runs:[]});
-          const {result,...run}=current.run;
+          if (!view) return json({runs:[]});
+          const {result,...run}=view;
+          if(run.status==='paused')run.status='stop';
           return json({runs:[run]});
         }
         if (route==='status') {
-          const {status='idle',result=''}=current?.run||{};
-          return json({status,result});
+          const {id,status='idle',result='',sessions={}}=view||{};
+          return json({id,status:selected?.startsWith('bridge-')?'archive':status,result,sessions,running:current?.run.status==='running'});
         }
       }
       if (req.method!=='POST' || req.headers.origin!==origin ||
@@ -60,22 +80,47 @@ export async function serve(runtime) {
       }
       const data=JSON.parse(body);
       if (route==='probe') return json(await runtime.probe(data.id,data.model));
-      if (route==='start') {
-        if (current?.run.status==='running') return json({error:'请先结束当前批次'},409);
-        current=startTeam(data,runtime);
-        return json({id:current.run.id});
+      if (route==='start'||route==='resume') {
+        if (busy||closing||current?.run.status==='running') return json({error:'请先结束当前批次'},409);
+        busy=true;
+        try {
+          let checkpoint;
+          if(route==='resume'){
+            checkpoint=db.read(data.id);
+            if(checkpoint?.archive||!['paused','failed'].includes(checkpoint?.run.status))throw Error('任务不可恢复');
+            for(const spec of checkpoint.team)await runtime.probe(spec.id,spec.model);
+          }
+          if(closing)throw Error('服务正在关闭');
+          current=startTeam(checkpoint||data,runtime,persist,checkpoint);
+          current.finished.catch(()=>console.error('未能保存任务，请检查数据库与磁盘空间'));
+          return json({id:current.run.id});
+        } finally {busy=false;}
       }
-      if (route==='cancel') { current?.cancel(); return json({}); }
+      if (route==='cancel'||route==='pause') {
+        if(current?.run.status!=='running'||data.id!==current.run.id)throw Error('当前批次已改变，请刷新');
+        current[route]();
+        await current.finished;
+        return json({});
+      }
       json({},404);
     } catch(e) { json({error:runtime.scrub(e.message,240)},400); }
   });
   await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
   origin='http://127.0.0.1:'+server.address().port;
-  return {url:origin+prefix,close(){current?.cancel();server.close();server.closeAllConnections();}};
+  return {url:origin+prefix,async close(){
+    if(closing)return;
+    closing=true;
+    if(current?.run.status==='running')current.pause();
+    server.close();
+    for(const res of clients)res.end();
+    server.closeAllConnections();
+    try{await current?.finished;}finally{db.close();}
+  }};
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const host=await serve(await providers());
+  const host=await serve(await providers(),process.env.SWARM_DB ||
+    fileURLToPath(new URL('../.swarm-local/tasks.sqlite',import.meta.url)));
   console.log('本机蜂群工作台（私有地址，请勿分享）\n'+host.url+'\nCtrl+C 停止');
   process.once('SIGINT',host.close);
   process.once('SIGTERM',host.close);
