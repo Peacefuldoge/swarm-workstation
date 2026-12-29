@@ -1,0 +1,29 @@
+# Session and per-user data
+.codex/
+.agents/
+.swarm-local/
+sessions/
+visualizations/
+current.json
+*.jsonl
+*.log
+*.sqlite*
+.env
+.env.*
+*.pem
+*.key
+
+# Local tool output
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+node_modules/
+playwright-report/
+test-results/
+dist/
+*.zip
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

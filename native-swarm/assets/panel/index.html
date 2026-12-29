@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>蜂群工作台 · Codex</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="panel.css">
+  <script src="panel.js" defer></script>
+</head>
+<body>
+  <main id="app">
+    <header class="mast">
+      <div class="brand">
+        <svg viewBox="0 0 36 36" width="32" height="32" fill="none" aria-hidden="true">
+          <path d="M18 2 32 10v16L18 34 4 26V10Z" fill="currentColor" opacity=".12"/>
+          <path d="m18 6 10.5 6v12L18 30 7.5 24V12Z" stroke="currentColor" stroke-width="1.6"/>
+          <path d="M18 6v12m0 0L7.5 24M18 18l10.5 6" stroke="currentColor" stroke-width="1.8"/>
+          <g fill="currentColor"><circle cx="18" cy="18" r="3.7"/><circle cx="18" cy="6" r="3.1"/><circle cx="7.5" cy="24" r="3.1"/><circle cx="28.5" cy="24" r="3.1"/></g>
+        </svg>
+        <h1>蜂群工作台</h1>
+      </div>
+      <div class="tools">
+        <button type="button" class="connect" id="connection" aria-label="查看本机连接信息" aria-expanded="false" aria-controls="about"><span class="dot"></span><span id="net">连接中</span></button>
+        <button type="button" id="refresh" class="icon-btn" aria-label="立即刷新" title="立即刷新" data-icon="refresh"></button>
+        <button type="button" id="settings" class="icon-btn" aria-label="查看数据来源与关闭选项" aria-expanded="false" aria-controls="about" title="数据来源与关闭选项" data-icon="more"></button>
+      </div>
+    </header>
+    <section id="about" hidden class="info">
+      <div class="spread"><strong>本机只读连接</strong><span id="checked"></span></div>
+      <p>仅跟随当前对话及其直接子智能体，每 2 秒检查新记录。状态以本机已落盘事件为准。</p>
+      <p>公开文字会截短并隐藏部分路径和凭据。协作摘要来自任务复盘。受保护的正文不读取，只显示收发记录或单独注明的摘要。</p>
+      <p>关闭此页后，连续 10 分钟无访问会停止本机视窗服务。停止视窗不会中断智能体。</p>
+      <div class="spread"><button id="closeAbout" class="secondary">收起</button><button class="danger" id="shutdown">停止视窗服务</button></div>
+    </section>
+    <div id="alert" class="alert" role="status" hidden></div>
+    <section id="loading" class="empty"><span class="spinner"></span>正在核对本地协作记录</section>
+    <section id="board" hidden>
+      <div class="runbar">
+        <div class="select-run">
+          <span data-icon="stack"></span>
+          <select id="runPicker" aria-label="选择协作批次"></select>
+          <span data-icon="chevron"></span>
+        </div>
+        <button id="follow" type="button" class="follow" aria-pressed="true" title="新协作开始时切换到最新批次"><span data-icon="signal"></span>跟随最新</button>
+      </div>
+      <div class="summary"><span id="status"></span><span id="count"></span><span id="duration"></span><span id="mode"></span></div>
+      <nav id="tabs" aria-label="视图">
+        <button type="button" data-tab="map" aria-pressed="true"><span data-icon="graph"></span>协作图</button>
+        <button type="button" data-tab="messages" aria-pressed="false"><span data-icon="chat"></span>消息<span id="msgCount" class="pill"></span></button>
+        <button type="button" data-tab="flow" aria-pressed="false"><span data-icon="flow"></span>工作流</button>
+      </nav>
+      <section class="timebar" aria-label="回放控制">
+        <div class="playrow">
+          <button id="play" type="button" aria-label="回放事件" class="play"></button>
+          <button id="prev" type="button" aria-label="上一个事件" class="icon-btn" data-icon="prev"></button>
+          <div class="scrub"><input id="scrubber" aria-label="按时间顺序查看事件" type="range" value="0" min="0" max="0" step="1"></div>
+          <button id="next" type="button" aria-label="下一个事件" class="icon-btn" data-icon="next"></button>
+          <button id="latest" type="button" class="latest" title="跳到此批次最新记录">最新</button>
+        </div>
+        <div class="timecaption"><span class="phase" id="phase"></span><span id="now"></span></div>
+      </section>
+      <div id="mapView">
+        <section class="graph-card">
+          <div id="graph" aria-label="成员与消息方向"></div>
+          <div class="map-foot"><span><i class="legend"></i>主线程</span><span><i class="legend peer"></i>同伴直达</span><span id="peerCount"></span></div>
+        </section>
+        <section class="inspector" id="inspector" aria-label="协作详情"></section>
+      </div>
+      <section id="messagesView" hidden>
+        <div class="filters">
+          <div id="routes" class="seg" aria-label="消息类型">
+            <button data-route="all" aria-pressed="true">全部</button>
+            <button data-route="peer" aria-pressed="false">同伴直达</button>
+            <button data-route="lead" aria-pressed="false">主线程</button>
+          </div>
+          <select id="whoFilter" aria-label="按成员查看消息"></select>
+        </div>
+        <div class="searchbox"><span data-icon="search"></span><input id="search" type="search" placeholder="查找消息或协作摘要" aria-label="查找消息或协作摘要"><span id="matches"></span></div>
+        <div id="pair"></div>
+        <div id="messages"></div>
+      </section>
+      <section id="flowView" hidden>
+        <div id="timeline"></div>
+        <div id="stages"></div>
+        <div id="log"></div>
+      </section>
+      <div id="footnote" class="footnote"></div>
+    </section>
+    <div id="announce" class="sr" aria-live="polite"></div>
+    <dialog id="confirm">
+      <h2>停止本机视窗服务？</h2>
+      <p>智能体会继续工作。重新打开视窗时可以再次连接。</p>
+      <div class="tools"><button class="secondary" id="cancel">取消</button><button class="danger" id="stop">确认停止</button></div>
+    </dialog>
+  </main>
+</body>
+</html>
