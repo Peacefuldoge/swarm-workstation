@@ -17,10 +17,11 @@ export async function develop(plan,rt,save,signal,root=process.cwd(),resume=null
     throw Error('需要目标、主控和成员候选名单');
   const dynamic=!!plan.scope;
   if(!dynamic&&(team.length!==3||bounds(plan).max<2))throw Error('旧计划要求两名成员，动态规划请设置 scope');
-  const state=resume??{kind:'code',schema:4,root:realpathSync(root),plan,goal,checks:[],commits:[],models:{},phase:'plan',
+  const state=resume??{kind:'code',schema:4,root:realpathSync.native(root),plan,goal,checks:[],commits:[],models:{},phase:'plan',
     run:{id:randomUUID(),kind:'code',title:'代码交付',start:Date.now(),sequence:0,
       agents:{},sessions:{},events:[],stages:[]}};
-  if(state.schema!==4||state.root!==realpathSync(root))throw Error('无法恢复：版本或仓库不匹配');
+  if(state.schema!==4||realpathSync.native(state.root)!==realpathSync.native(root))throw Error('无法恢复：版本或仓库不匹配');
+  state.root=realpathSync.native(root);
   const {run}=state;
   Object.assign(run,{status:'running',end:null,result:''});
   const controller=new AbortController(),stop=AbortSignal.any([signal,controller.signal]);

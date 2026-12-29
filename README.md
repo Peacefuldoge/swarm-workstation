@@ -1,54 +1,82 @@
 # Swarm Workstation · 蜂群工作台
 
-## v0.5.0 联合工作台
+## v0.6.0 原生对话与跨项目协作
 
-代码任务可自动规划 1–8 名成员，文字协作可选 2–4 名成员。DeepSeek Harness、Antigravity、Codex 和本机兼容模型都可以担任主控。每个角色在当前批次复用一个会话，收到消息后独立工作。协作图实时显示投递和处理状态，SQLite 保留任务与回放。无需先打开 Codex 对话。
+从 DeepSeek Harness、Antigravity 或 Codex 对话中发起开发。主控探索当前仓库、决定 1–8 名成员及文件分工。Workstation 调度独立工作树，执行测试、审查和返工，最后合入本地专用分支。可在授权目录中的不同仓库间切换，无需逐个注册。
 
-### 安装和启动
+### 新用户在新机器上安装
 
-需要 Git、Node.js 22.16 或更高版本（含 npm 和内置 node:sqlite）、现代浏览器，以及所选模型的客户端和使用权限。两仓库的版本分支需配套使用。在空的父目录运行以下命令。Windows PowerShell 若限制 npm 脚本，可用 npm.cmd。
+以下命令在 Windows PowerShell 中运行。本版三客户端桌面联调使用 Windows。先准备一个专门存放**可信 Git 项目**的目录。下面使用 `$HOME\Work`。如果日常项目放在别处，将后续的 `$projects` 改为那个目录。不要授权整块磁盘或包含敏感项目的上级目录。
 
-```sh
-git clone --branch release/v0.5.0 https://github.com/Peacefuldoge/swarm-bridge.git
-git clone --branch release/v0.5.0 https://github.com/Peacefuldoge/swarm-workstation.git
-cd swarm-bridge
-npm ci --omit=dev --ignore-scripts
-cd ../swarm-workstation
-node host/server.mjs
+1. 安装 Git、Node.js 和 npm。Node.js 至少 22.16，建议 26，使用内置 SQLite。Git 需支持目标仓库的对象格式和 worktree。用下面命令核对版本和提交身份。若姓名或邮箱为空，用你自己的信息在目标仓库配置 `git config user.name` 和 `git config user.email`。
+
+```powershell
+git --version
+node --version
+npm.cmd --version
+git config --get user.name
+git config --get user.email
 ```
 
-最后一条命令用于独立网页模式，走原生对话时可跳过。在浏览器打开终端打印的私有地址，逐行点击「检测模型」，选择模型和思考强度，输入共同目标后启动。再次启动只需在工作台目录执行 `node host/server.mjs`。按 Ctrl+C 结束服务。两仓库不相邻时，把 `SWARM_BRIDGE_HOME` 设为 Bridge 仓库的绝对路径。
+2. 安装至少两款客户端并登录，主控和成员各需一款。复现三方协作需全部安装。
 
 | 客户端 | 准备工作 |
 | --- | --- |
-| DeepSeek | 安装并登录 DeepSeek Harness，选择可用的账户模型。API 模型另需配置密钥。 |
-| Antigravity | 安装支持 ACP 的 agy CLI 并执行 `agy login`。 |
-| Codex | 安装支持 `codex app-server --stdio` 的 CLI，运行 `codex login` 并先启动一次 Codex 生成模型缓存。 |
-| 本机 Qwen 等 | 启动兼容 OpenAI 的本机服务，默认连接 http://127.0.0.1:11434/v1。 |
+| DeepSeek Harness | 安装桌面版，启动并登录一次以创建 desktop 配置。后台使用支持 ACP 的客户端，默认账户模型 deepseek-flash。 |
+| Antigravity | 安装桌面版和支持 ACP、MCP 的 agy CLI，运行 `agy login`。 |
+| Codex | 安装桌面版和支持 app-server、MCP 的 Codex CLI，运行 `codex login`，启动一次刷新模型缓存。 |
 
-默认数据库为 `.swarm-local/tasks.sqlite`，含明文任务、消息和结果。不要上传或共享。重启后从「任务记录」选择暂停的任务，点击「从检查点继续」。未确认的请求可能再次计费。独立运行的 Bridge 可通过同一个绝对路径 `SWARM_DB` 保存只读快照。[客户端设置、历史记录和验证方法](host/README.md)
+3. 首次安装时将两个仓库克隆到同一父目录。只有 Bridge 需安装 npm 依赖，工作台直接读取相邻的 Bridge。保持这两个目录和 Node 可执行文件路径稳定。
 
-### 直接在原生对话中启动蜂群
+```powershell
+$projects = Join-Path $HOME 'Work'
+New-Item -ItemType Directory -Force $projects | Out-Null
+Set-Location $projects
+git clone --branch release/v0.6.0 https://github.com/Peacefuldoge/swarm-bridge.git
+git clone --branch release/v0.6.0 https://github.com/Peacefuldoge/swarm-workstation.git
+Set-Location swarm-bridge
+npm.cmd ci --omit=dev --ignore-scripts
+Set-Location ../swarm-workstation
+```
 
-安装依赖后，从 Workstation 根目录运行所需客户端的注册命令。下面以工作台仓库自身为目标。开发其他项目时在命令后加 `--root "D:\Projects\MyProject"`，并在客户端中打开同一个项目。
+4. 只运行需要的注册命令。先保存正在编辑的内容并关闭相应客户端。命令会更新用户级同名 workstation 配置。DeepSeek 会先备份其插件配置。用 `--config` 替代 `--register` 可以只查看配置。
 
-| 原生客户端 | 注册命令 |
+```powershell
+node host/chat.mjs deepseek --register --allow-dir "$projects"
+node host/chat.mjs antigravity --register --allow-dir "$projects"
+node host/chat.mjs codex --register --allow-dir "$projects"
+```
+
+多个项目目录可以在一条命令中重复加 `--allow-dir`。省略时只授权当前目录及其子目录。仍可用 `--root D:\Code\OneRepo` 固定到单仓库。用 `--scope src --scope tests` 限制每个仓库中可读写的相对路径，用 `--max-members 3` 限制成员数。默认上限 4 人。v0.5 用户切换到新版后需按上面方式重新注册一次。
+
+5. 打开已注册客户端，选择一个已有提交、可创建同级工作树的项目，在新对话中验证连接。可以用刚克隆的工作台。先试只读请求。
+
+> 用 workstation 的 swarm_explore 识别当前 Git 项目，只报告根目录、基线和可用成员，不启动开发。
+
+换一个已授权的项目再试一次，返回的根目录应随对话改变。客户端提供唯一工作区时可直接识别。否则原生助手会从本次会话取得项目路径。没有明确路径时会停止，避免误用上一个项目。
+
+### 第一次开发与原生进度
+
+> 用 Workstation 启动蜂群。探索当前项目，为统计校验器增加 JSON 批量检查功能。最多两名成员，分别负责实现和测试。打开内嵌进度面板，持续跟踪测试、审查和返工，合并到专用分支后报告提交号。
+
+按界面提示检查本次工具权限。无需手写 task.json 或提前启动网页服务。真实调用消耗模型额度，授权范围内的代码会发给相应厂商，生成的测试会在本机运行，请使用隔离环境。仅把通过审查的提交快进合入 `swarm/…`，不会自行更新原分支或推送。
+
+| 入口 | 如何看进度 |
 | --- | --- |
-| DeepSeek Harness 桌面版 | `node host/chat.mjs deepseek --register` |
-| Antigravity | `node host/chat.mjs antigravity --register` |
-| Codex | `node host/chat.mjs codex --register` |
+| Codex | 请主控用 swarm_panel 的 side 视图，在当前对话右侧打开只读工作台。 |
+| Antigravity | 请主控用 side 视图在内置浏览器打开，按提示允许访问本机只读页。 |
+| DeepSeek Harness | 点击主控返回的工作台 HTML 文件链接，在右侧文档预览查看。文件随进度更新，可手动重新加载。 |
+| 完整操作界面 | 对话中要求 swarm_panel 使用 browser 模式，在系统浏览器查看完整工作台、暂停或继续。 |
 
-每条命令会更新相应客户端的用户级 workstation 绑定。DeepSeek 会先备份桌面版插件配置。可把 `--register` 换成 `--config` 预览连接。切换目标仓库时重新注册。默认范围是仓库内允许的文本路径，可用 `--scope src --scope tests --max-members 3` 缩小授权并限制人数。
+**测试依赖**按工程安装。Node 使用内置测试。Python 示例需 Python 3.10+ 和 unittest。Rust 需 Cargo、Rust 编译器、系统链接器及本地已缓存的依赖。可用 `SWARM_PYTHON`、`SWARM_CARGO` 指定程序。客户端找不到时检查 `SWARM_AGY`、`SWARM_CODEX` 或 `SWARM_DSH_BIN`，让桌面程序继承设置后再启动。若 Antigravity 未发现工具，检查「插件 → 已安装 → MCP 服务器」中 workstation 是否就绪并启用了五个工具，再开新对话。
 
-重新打开对应客户端，在目标仓库的新对话里发送这样的请求。
+[原生连接、模型、卸载与恢复](host/README.md#原生对话) · [本版桌面实测记录](docs/validation-v0.6.md) · [上一版协议验证](docs/validation-v0.5.md)
 
-> 用 Workstation 启动蜂群。先探索当前仓库，为统计导出增加 CSV 支持。最多两名成员，分别负责实现和独立测试。打开工作台，测试和审查通过后合入专用分支，给我提交号。
+### 桌面对话开发的三个 Python 函数
 
-无需写 task.json 或另开工作台服务。主控通过 MCP 选读文件并分工，也可只传目标，由同一厂商的新会话完成规划。Workstation 自动打开本机协作图，跟踪依赖、测试、审查和返工。原生对话可以继续询问进度、重新打开面板，或要求从断点续作。请保持会话运行，按客户端提示核对工具权限。开发会调用其他厂商并在本机执行生成的测试，只授权可共享的可信代码。
+从仓库根目录导入 `tools.metrics_csv.metrics_csv`、`tools.metrics_ratio.metrics_ratio` 或 `tools.metrics_markdown.metrics_markdown`，传入一个协作统计 JSON 字符串，分别得到 CSV、消息占比字典或 Markdown 表格。非法输入抛出 ValueError。
 
-[原生连接、作用域与恢复](host/README.md#原生对话) · [三个真实主控的完整开发记录](docs/validation-v0.5.md)
-
-### 三个新统计工具
+### 命令行统计工具
 
 从工作台根目录执行 `python -m tools.format_metrics` 可将一个 JSON 转成五行文本。`python -m tools.compare_metrics` 读取两行 JSON，计算后一批减前一批的差值。`python -m tools.merge_metrics` 按行读取互不重叠的批次，输出逐字段合计。均从标准输入读取，非法输入返回 `INVALID` 和退出码 1。
 

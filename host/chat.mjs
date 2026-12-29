@@ -10,8 +10,9 @@ import {binding} from './native.mjs';
 import {providers,load} from './providers.mjs';
 
 export function connection(config){
-  const {lead,root,scope,max,auto}=config;
-  const args=[fileURLToPath(new URL('./native.mjs',import.meta.url)),lead,'--root',root,
+  const {lead,root,scope,max,auto,allowed}=config;
+  const location=allowed?allowed.flatMap(path=>['--allow-dir',path]):['--root',root];
+  const args=[fileURLToPath(new URL('./native.mjs',import.meta.url)),lead,...location,
     '--max-members',String(max),...scope.flatMap(f=>['--scope',f]),...(!auto?['--no-open']:[])];
   return {command:realpathSync(process.execPath),args};
 }
@@ -56,7 +57,10 @@ async function registerDesktop(conn){
 }
 async function launch(args){
   const print=args.includes('--config'),register=args.includes('--register');
-  const config=binding(args.filter(a=>!['--config','--register'].includes(a)));
+  const flags=args.filter(a=>!['--config','--register'].includes(a));
+  if((register||print)&&!flags.some(a=>/^--(?:root|allow-dir)(=|$)/.test(a)))
+    flags.push('--allow-dir',process.cwd());
+  const config=binding(flags);
   const {root,lead}=config;
   const conn=connection(config);
   if(print||register)conn.args.push('--registered');
@@ -65,7 +69,8 @@ async function launch(args){
     return;
   }
   const {gitBase}=await load('workspace');
-  if(!await gitBase(root,true))throw Error('请在已有提交的 Git 根目录启动');
+  if(!config.allowed&&!await gitBase(root,true))throw Error('请在已有提交的 Git 根目录启动');
+  if(config.allowed&&!register)throw Error('--allow-dir 用于注册，临时运行请用 --root');
   const client=(await providers()).client(lead);
   if(!client?.available)throw Error('客户端不可用 · '+lead);
   const run=(argv,env=process.env)=>new Promise((ok,fail)=>{

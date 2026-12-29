@@ -2,10 +2,11 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {createInterface} from 'node:readline';
-import {mkdtemp,realpath,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,realpath,rm,writeFile,mkdir,symlink} from 'node:fs/promises';
+import {pathToFileURL} from 'node:url';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {binding,controls,repairGitEnv} from '../host/native.mjs';
+import {binding,controls,repairGitEnv,projectRoot,router} from '../host/native.mjs';
 import {connection,desktopPatch,codexFlags} from '../host/chat.mjs';
 
 test('native client binding, desktop patch and Git environment preserve user settings',()=>{
@@ -44,6 +45,10 @@ test('registered MCP wire pins repository and scope and refuses a second root',{
   proc.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
   const {tools}=await request('tools/list',{});
   assert.equal(tools.length,5);
+  const uri=tools.find(t=>t.name==='swarm_panel')._meta.ui.resourceUri;
+  const {contents}=await request('resources/read',{uri});
+  assert.equal(contents[0].mimeType,'text/html;profile=mcp-app');
+  assert.match(contents[0].text,/ui\/initialize/);
   const call=(params)=>request('tools/call',{name:'swarm_explore',arguments:params});
   assert.ok((await call({project:tmpdir()})).isError);
   const project=process.cwd();
@@ -91,6 +96,12 @@ test('goal alone starts a visualized code run without a plan file and survives r
     const ui=await (await fetch(calls[0]+'status')).json();
     assert.equal(ui.id,done.id);
     assert.deepEqual(ui.graph,done.graph);
+    const {sideUrl}=await api.panel({view:'side'});
+    const snap=await (await fetch(sideUrl+'snapshot')).json();
+    assert.equal(snap.status,'done');
+    assert.equal(snap.nodes[0].provider,'codex');
+    assert.ok(!JSON.stringify(snap).includes('unit.test.mjs'));
+    assert.equal((await fetch(sideUrl+'resume',{method:'POST'})).status,404);
     assert.equal(git('rev-parse',done.branch),done.checks[0].sha);
     assert.equal(git('rev-parse','HEAD'),base);
     await api.close();
@@ -98,4 +109,58 @@ test('goal alone starts a visualized code run without a plan file and survives r
     assert.equal((await again.status({})).id,done.id);
     await assert.rejects(again.resume({id:done.id}),/可续作/);
   }finally{await api.close();}
+});
+
+test('one registration switches conversation roots and rejects ambiguous and escaped paths',{timeout:30000},async t=>{
+  const base=await realpath(await mkdtemp(join(tmpdir(),'chat-roots-')));
+  t.after(()=>rm(base,{recursive:true,force:true}));
+  const dev=join(base,'dev'),a=join(dev,'first project'),b=join(dev,'second');
+  for(const [root,file] of [[a,'a.py'],[b,'b.py']]){
+    const git=(...args)=>execFileSync('git',['-C',root,...args],{encoding:'utf8'});
+    await mkdir(join(root,'src'),{recursive:true});
+    git('init','-q');
+    await writeFile(join(root,file),'# data');
+    git('add',file);
+    git('-c','user.name=Fixture','-c','user.email=fixture@example.invalid','-c','commit.gpgSign=false','commit','-qm','baseline');
+  }
+  const rootA=pathToFileURL(a).href,rootB=pathToFileURL(b).href;
+  const config=binding(['deepseek','--registered','--allow-dir',dev]);
+  // Switch projects in a single live stdio connection without a project argument.
+  const {command,args}=connection(config);
+  const proc=spawn(command,[...args,'--registered'],{windowsHide:true});
+  t.after(()=>proc.kill());
+  const replies=createInterface({input:proc.stdout})[Symbol.asyncIterator]();
+  const send=msg=>proc.stdin.write(JSON.stringify({jsonrpc:'2.0',...msg})+'\n');
+  const receive=async()=>JSON.parse((await replies.next()).value);
+  send({id:1,method:'initialize',params:{protocolVersion:'2025-06-18',
+    capabilities:{roots:{listChanged:true}},clientInfo:{name:'offline',version:'1'}}});
+  assert.ok((await receive()).result);
+  send({method:'notifications/initialized'});
+  for(const [id,uri,file] of [[2,rootA,'a.py'],[3,rootB,'b.py']]){
+    send({id,method:'tools/call',params:{name:'swarm_explore',arguments:{}}});
+    const query=await receive();
+    assert.equal(query.method,'roots/list');
+    send({id:query.id,result:{roots:[{uri}]}});
+    const reply=await receive();
+    assert.equal(reply.id,id);
+    assert.deepEqual(JSON.parse(reply.result.content[0].text).index,[file]);
+  }
+  const rt=await router(config,{list:[],scrub:String});
+  t.after(()=>rt.close());
+  const call=(args,roots)=>rt.invoke('explore',args,roots);
+  assert.deepEqual((await call({},[rootA])).index,['a.py']);
+  assert.deepEqual((await call({},[rootB])).index,['b.py']);
+  assert.equal((await call({project:join(a,'src')},[])).project,a);
+  assert.equal((await call({project:b},[rootA,rootB])).project,b);
+  await assert.rejects(call({},[rootA,rootB]));
+  await assert.rejects(call({},[]));
+  await assert.rejects(call({project:a},[rootB]));
+  await assert.rejects(call({project:base},[]));
+  await assert.rejects(call({project:'../other'},[]));
+  await mkdir(join(base,'dev-other'));
+  await symlink(join(base,'dev-other'),join(dev,'escape'),'junction');
+  assert.throws(()=>projectRoot([dev],join(dev,'escape')),/授权/);
+  if(process.platform==='win32'){
+    assert.equal(projectRoot([dev],a[0].toLowerCase()+a.slice(1)),a);
+  }
 });

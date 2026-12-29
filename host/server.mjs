@@ -21,15 +21,16 @@ const pages = new Map([
   ['panel/panel.css',asset(panel+'panel.css')]
 ]);
 
-export async function serve(runtime,file=':memory:',code,lead) {
+export async function serve(runtime,file=':memory:',code,lead,onSave) {
   if(lead&&!runtime.list.some(p=>p.id===lead))throw Error('指定的主控不可用 · '+lead);
   const db=store(file);
   let current,origin,busy=false,closing=false;
-  const compatible=state=>!!code&&state?.schema===4&&state.root===realpathSync(code.root)
+  const compatible=state=>!!code&&state?.schema===4&&state.root===realpathSync.native(code.root)
     &&JSON.stringify(state.plan)===JSON.stringify(code.plan);
   const clients=new Set();
   function persist(state){
     db.save(state);
+    if(onSave)onSave(state);
     for(const res of clients)res.write('data: '+state.run.sequence+'\n\n');
   }
   const latest=db.list().find(t=>t.status!=='archive');

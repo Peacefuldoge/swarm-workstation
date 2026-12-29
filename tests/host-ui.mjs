@@ -4,6 +4,7 @@ import {join} from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {strict as assert} from 'node:assert';
 import {serve} from '../host/server.mjs';
+import {cardPage,documentCard,sidePanel} from '../host/card.mjs';
 const {chromium}=createRequire(join(process.env.SWARM_BRIDGE_HOME,'package.json'))('playwright-core');
 const errors=[];
 const host=await serve({
@@ -73,4 +74,34 @@ try {
   assert.match(await page.locator('#dependencies').innerText(),/M1 → M2 · deepseek/);
   assert.deepEqual(errors,[]);
   console.log('Code lead, dependency graph and resume control verified');
+  const card={lead:'codex',status:'running',phase:'work',commits:0,
+    nodes:[{id:'M1',provider:'deepseek',after:[],count:1,waiting:true}],checks:[]};
+  const side=await sidePanel(()=>card);
+  const view=await browser.newPage();
+  view.setDefaultTimeout(8000);
+  view.on('pageerror',e=>errors.push(e.message));
+  try{
+    await view.goto(side.url);
+    await view.getByText('待交付').waitFor();
+    card.nodes[0].waiting=false;
+    Object.assign(card,{status:'done',commits:1,checks:[{sha:'12345678',passed:true,approved:true}]});
+    await view.getByText('审查通过').waitFor();
+    await view.goto('about:blank');
+    await view.setContent(documentCard(card));
+    await view.getByText('已交付').waitFor();
+    assert.equal(await view.locator('script').count(),0);
+    await view.setContent('<iframe title="card"></iframe>');
+    await view.evaluate(({html,card})=>{
+      window.addEventListener('message',event=>{
+        if(event.data.method!=='ui/initialize')return;
+        event.source.postMessage({jsonrpc:'2.0',id:1,result:{}},'*');
+        event.source.postMessage({jsonrpc:'2.0',method:'ui/notifications/tool-result',
+          params:{structuredContent:{card,project:'demo'}}},'*');
+      });
+      document.querySelector('iframe').srcdoc=html;
+    },{html:cardPage,card});
+    await view.frameLocator('iframe').getByText('审查通过').waitFor();
+    assert.deepEqual(errors,[]);
+    console.log('Read-only side panel refresh, HTML preview and embedded card verified');
+  }finally{side.close();}
 } finally {await browser?.close();await host.close();await codeHost?.close();}
