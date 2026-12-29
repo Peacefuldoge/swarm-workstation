@@ -1,6 +1,6 @@
 # Swarm Workstation · 蜂群工作台
 
-## v0.6.0 原生对话与跨项目协作
+## v0.7.0 原生工作台与交付回放
 
 从 DeepSeek Harness、Antigravity 或 Codex 对话中发起开发。主控探索当前仓库、决定 1–8 名成员及文件分工。Workstation 调度独立工作树，执行测试、审查和返工，最后合入本地专用分支。可在授权目录中的不同仓库间切换，无需逐个注册。
 
@@ -32,8 +32,8 @@ git config --get user.email
 $projects = Join-Path $HOME 'Work'
 New-Item -ItemType Directory -Force $projects | Out-Null
 Set-Location $projects
-git clone --branch release/v0.6.0 https://github.com/Peacefuldoge/swarm-bridge.git
-git clone --branch release/v0.6.0 https://github.com/Peacefuldoge/swarm-workstation.git
+git clone --branch release/v0.7.0 https://github.com/Peacefuldoge/swarm-bridge.git
+git clone --branch release/v0.7.0 https://github.com/Peacefuldoge/swarm-workstation.git
 Set-Location swarm-bridge
 npm.cmd ci --omit=dev --ignore-scripts
 Set-Location ../swarm-workstation
@@ -68,9 +68,35 @@ node host/chat.mjs codex --register --allow-dir "$projects"
 | DeepSeek Harness | 点击主控返回的工作台 HTML 文件链接，在右侧文档预览查看。文件随进度更新，可手动重新加载。 |
 | 完整操作界面 | 对话中要求 swarm_panel 使用 browser 模式，在系统浏览器查看完整工作台、暂停或继续。 |
 
+在 Codex、Antigravity 侧栏或支持 MCP Apps 的客户端中，点击协作图节点查看模型和成员职责，点击连线筛选双方的交接记录。“工作流”可回放事件，“交付”显示最新依赖、提交、测试和审查。DeepSeek 文档将这些信息展开为静态图表。内嵌视图只展示调度摘要，查看任务正文和管理历史批次请用完整操作界面。
+
 **测试依赖**按工程安装。Node 使用内置测试。Python 示例需 Python 3.10+ 和 unittest。Rust 需 Cargo、Rust 编译器、系统链接器及本地已缓存的依赖。可用 `SWARM_PYTHON`、`SWARM_CARGO` 指定程序。客户端找不到时检查 `SWARM_AGY`、`SWARM_CODEX` 或 `SWARM_DSH_BIN`，让桌面程序继承设置后再启动。若 Antigravity 未发现工具，检查「插件 → 已安装 → MCP 服务器」中 workstation 是否就绪并启用了五个工具，再开新对话。
 
-[原生连接、模型、卸载与恢复](host/README.md#原生对话) · [本版桌面实测记录](docs/validation-v0.6.md) · [上一版协议验证](docs/validation-v0.5.md)
+[原生连接、模型、卸载与恢复](host/README.md#原生对话) · [本版桌面实测记录](docs/validation-v0.7.md) · [上一版桌面验收](docs/validation-v0.6.md)
+
+### 升级后仍显示旧的摘要卡
+
+两个仓库都切到 `release/v0.7.0`，按安装步骤更新 Bridge 依赖。v0.6 的注册路径没有变化时无需重新注册。等运行中的任务结束，保存工作后重启客户端，再请求「用 workstation 打开当前项目的新版工作台」。仅刷新旧地址仍可能使用旧版 MCP 进程。
+
+如需保留当前进程，在 Workstation 根目录运行对应的一条命令。把项目路径换成实际 Git 根目录。使用过自定义 `--scope` 或 `--max-members` 的用户需传入与注册时相同的选项。
+
+```powershell
+node host/preview.mjs codex --root D:\Projects\MyRepo
+node host/preview.mjs antigravity --root D:\Projects\MyRepo
+node host/preview.mjs deepseek --root D:\Projects\MyRepo
+```
+
+前两条会打印临时只读地址，在客户端内置浏览器打开即可跟踪该项目最近的代码批次，按 Ctrl+C 停止。最后一条重新生成本地 HTML 快照，在 DeepSeek 文档预览中重新读取。以上命令只读任务库，不调用模型，不重跑开发。请勿分享本机地址或快照。
+
+### 新版验收交付的统计函数
+
+从仓库根目录导入下列函数，传入单个有效的统计 JSON 字符串。校验失败时均抛出 ValueError。
+
+| 函数 | 结果 |
+| --- | --- |
+| `tools.metrics_nonpeer.metrics_nonpeer` | 消息总数减去成员间直连消息数 |
+| `tools.metrics_tsv.metrics_tsv` | 含表头和一行数据的 TSV 文本 |
+| `tools.metrics_load.metrics_load` | 每名成员平均消息数，成员为零时返回 0.0 |
 
 ### 桌面对话开发的三个 Python 函数
 

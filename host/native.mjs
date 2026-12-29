@@ -5,6 +5,7 @@ import {spawn} from 'node:child_process';
 import {isAbsolute,join,dirname,relative,sep} from 'node:path';
 import {realpathSync,statSync,existsSync} from 'node:fs';
 import {cardPage,sidePanel,cardData,saveDocument} from './card.mjs';
+import {visual,progress} from './progress.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {serve} from './server.mjs';
 import {delivery,providers,load} from './providers.mjs';
@@ -74,9 +75,10 @@ export async function controls(config,rt,open=openLocal){
   }
   function summary(s){
     if(!s)return {status:'idle'};
-    return {id:s.run.id,status:s.run.status,phase:s.phase,lead,graph:s.run.graph,
+    // Symbol survives object spreads but stays out of tool text and JSON logs.
+    return {[visual]:progress(s),id:s.run.id,status:s.run.status,phase:s.phase,lead,graph:s.run.graph,
       pending:Object.keys(s.pending||{}),commits:s.commits,branch:s.target,result:s.run.result,
-      checks:s.checks.map(c=>({sha:c.sha,passed:c.test.passed,suites:c.test.suites,approved:c.review?.approved,
+      checks:(s.checks||[]).map(c=>({sha:c.sha,passed:c.test.passed,suites:c.test.suites,approved:c.review?.approved,
         issues:c.review?.issues.slice(0,8).map(i=>({file:i.file,reason:rt.scrub(i.reason,320)}))}))};
   }
   function preview(state){

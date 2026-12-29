@@ -8,6 +8,32 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {binding,controls,repairGitEnv,projectRoot,router} from '../host/native.mjs';
 import {connection,desktopPatch,codexFlags} from '../host/chat.mjs';
+import {cardData,visual,progress} from '../host/progress.mjs';
+import {documentCard} from '../host/card.mjs';
+
+test('native timeline keeps handoffs and review outcomes without publishing project data',()=>{
+  const graph=[{id:'M1',provider:'codex',files:['private.py'],task:'private task',dependsOn:[]}];
+  const run={id:'abc',title:'代码交付',status:'done',start:1,end:4,graph,
+    agents:{'/root':{name:'deepseek'},'/root/M1':{name:'codex',duty:'private duties'}},
+    sessions:{lead:1,M1:1},events:[
+      {who:'/root',to:'/root/M1',kind:'message',text:'swarm/123 · private task',t:1},
+      {who:'/root/M1',to:'/root',kind:'message',text:'交付 0123456789',t:2},
+      {who:'/root',kind:'failed',text:'private log',t:3}
+    ]};
+  const data=progress({run,kind:'code',tests:['private.py'],
+    models:{lead:{model:'["private account","flash"]'},M1:{model:'<script>bad</script>'}}});
+  const summary={status:'done',lead:'deepseek',graph,commits:[{id:'M1',sha:'0123456789'}],
+    checks:[{sha:'abcdef12',passed:true,approved:false,issues:[{reason:'private reason'}]}],[visual]:data};
+  assert.ok(!JSON.stringify({...summary}).includes('events'));
+  const card=cardData({...summary});
+  assert.equal(card.run.metrics.messages,2);
+  assert.equal(card.run.agents['/root/M1'].role,'M1 · 测试');
+  assert.doesNotMatch(JSON.stringify(card),/private/);
+  const html=documentCard(card);
+  assert.doesNotMatch(html,/<script|private/i);
+  assert.match(html,/退回 · 1 项/);
+  assert.match(html,/提交交付 · 01234567/);
+});
 
 test('native client binding, desktop patch and Git environment preserve user settings',()=>{
   const config=binding(['deepseek','--scope','src','--scope','tests','--max-members','2']);

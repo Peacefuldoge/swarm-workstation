@@ -5,6 +5,7 @@ import {readFile} from 'node:fs/promises';
 import {strict as assert} from 'node:assert';
 import {serve} from '../host/server.mjs';
 import {cardPage,documentCard,sidePanel} from '../host/card.mjs';
+import {progress,visual,cardData} from '../host/progress.mjs';
 const {chromium}=createRequire(join(process.env.SWARM_BRIDGE_HOME,'package.json'))('playwright-core');
 const errors=[];
 const host=await serve({
@@ -74,21 +75,36 @@ try {
   assert.match(await page.locator('#dependencies').innerText(),/M1 → M2 · deepseek/);
   assert.deepEqual(errors,[]);
   console.log('Code lead, dependency graph and resume control verified');
-  const card={lead:'codex',status:'running',phase:'work',commits:0,
-    nodes:[{id:'M1',provider:'deepseek',after:[],count:1,waiting:true}],checks:[]};
+  const saved=codeHost.snapshot();
+  const {run}=saved;
+  run.events.push({t:Date.now(),who:'/root/M1',to:'/root/M2',kind:'message',text:'依赖交付 abcdef12'});
+  const card=cardData({lead:'antigravity',status:'running',phase:'work',commits:[],
+    graph:run.graph,pending:['M1','M2'],checks:[],[visual]:progress(saved)});
+  assert.doesNotMatch(JSON.stringify(card),/probe.test.mjs|metrics.mjs|check UI/);
   const side=await sidePanel(()=>card);
-  const view=await browser.newPage();
+  const view=await browser.newPage({viewport:{width:360,height:840}});
   view.setDefaultTimeout(8000);
   view.on('pageerror',e=>errors.push(e.message));
   try{
     await view.goto(side.url);
-    await view.getByText('待交付').waitFor();
-    card.nodes[0].waiting=false;
-    Object.assign(card,{status:'done',commits:1,checks:[{sha:'12345678',passed:true,approved:true}]});
+    await view.locator('.edge.peer').first().click();
+    await view.locator('#messages').getByText('依赖交接 · abcdef12').first().waitFor();
+    await view.locator('[data-tab="flow"]').click();
+    await view.locator('#stages .phase-step').first().waitFor();
+    await view.click('#prev');
+    await view.getByText('历史回放').waitFor();
+    await view.click('#latest');
+    await view.locator('[data-tab="delivery"]').click();
+    assert.equal(await view.getByText('待交付').count(),2);
+    for(const node of card.nodes)node.waiting=false;
+    Object.assign(card,{status:'done',commits:2,checks:[{sha:'12345678',passed:true,approved:true}]});
     await view.getByText('审查通过').waitFor();
+    assert.ok(await view.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await view.goto('about:blank');
     await view.setContent(documentCard(card));
-    await view.getByText('已交付').waitFor();
+    await view.getByText('已交付').first().waitFor();
+    assert.equal(await view.locator('.vertex').count(),3);
+    assert.equal(await view.locator('.trail .entry').count(),run.events.length);
     assert.equal(await view.locator('script').count(),0);
     await view.setContent('<iframe title="card"></iframe>');
     await view.evaluate(({html,card})=>{
@@ -100,6 +116,8 @@ try {
       });
       document.querySelector('iframe').srcdoc=html;
     },{html:cardPage,card});
+    await view.frameLocator('iframe').locator('.edge.peer').first().waitFor();
+    await view.frameLocator('iframe').locator('[data-tab="delivery"]').click();
     await view.frameLocator('iframe').getByText('审查通过').waitFor();
     assert.deepEqual(errors,[]);
     console.log('Read-only side panel refresh, HTML preview and embedded card verified');

@@ -3,6 +3,7 @@
   const $=id=>document.getElementById(id);
   const ROOT='/root';
   const federated=document.documentElement.hasAttribute('data-federated');
+  const embedded=document.documentElement.hasAttribute('data-embedded') && window.workstation;
   const glyphs={
     graph:'M5 10h14M12 5v5M5 10v5M19 10v5M12 10v5 M9 2h6v4H9z M2 15h6v6H2z M16 15h6v6h-6z M10 15h4v6h-4z',
     more:'M5 12h.1m6.9 0h.1m6.9 0h.1 M6 12a1 1 0 1 1-2 0 1 1 0 1 1 2 0m7 0a1 1 0 1 1-2 0 1 1 0 1 1 2 0m7 0a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
@@ -29,7 +30,7 @@
   const hh=t=>{const d=new Date(t);return [d.getHours(),d.getMinutes(),d.getSeconds()].map(pad).join(':')};
   const date=t=>{const d=new Date(t);return `${pad(d.getMonth()+1)}/${pad(d.getDate())}`};
   const elapsed=ms=>{const sec=Math.max(0,Math.round(ms/1000));return sec<60?`${sec} 秒`:sec<3600?`${Math.floor(sec/60)} 分 ${pad(sec%60)} 秒`:`${Math.floor(sec/3600)} 时 ${Math.floor(sec/60)%60} 分`};
-  const names={ready:'未开始',running:'运行中',done:'已完成',failed:'失败',stop:'已中止',unknown:'未确认',blocked:'阻塞中'};
+  const names={ready:'未开始',running:'运行中',done:'已完成',failed:'失败',paused:'已暂停',stop:'已中止',unknown:'未确认',blocked:'阻塞中'};
   const kindName={start:'开始任务',resume:'唤回',done:'交付',message:'消息',progress:'进度',stop:'中止',failed:'失败',end:'本轮结束'};
   const stateBadge=key=>`<span class="state ${esc(key)}">${names[key]||'未确认'}</span>`;
   const direct=e=>e.kind==='message'&&e.who!==ROOT&&e.to!==ROOT;
@@ -361,7 +362,7 @@
     }
     $('loading').hidden=true;$('board').hidden=false;
     const picks=input.runs.slice().reverse();
-    const opts=picks.map(r=>`<option value="${r.id}">${esc(r.title)} · ${date(r.start)} ${hh(r.events[0].t).slice(0,5)}</option>`).join('');
+    const opts=picks.map(r=>`<option value="${esc(r.id)}">${esc(r.title)} · ${date(r.start)} ${hh(r.events[0].t).slice(0,5)}</option>`).join('');
     if($('runPicker').innerHTML!==opts)$('runPicker').innerHTML=opts;
     const same=input.runs.find(r=>r.id===state.run?.id);
     const run=(state.follow&&state.cursor===null)?picks[0]:same||picks[0];
@@ -387,6 +388,12 @@
     try{
       const headers={'X-Swarm-View':'1'};
       if(etag&&!manual)headers['If-None-Match']=etag;
+      if(embedded){
+        const data=await embedded.read(abort.signal,manual);
+        lastReceived=Date.now();showNet('ok');
+        applyData(data);
+        return;
+      }
       const res=await fetch('state'+(federated?location.search:''),{headers,cache:'no-store',signal:abort.signal});
       if(res.status!==304&&!res.ok)throw new Error('Unavailable');
       if(stopped)return;
