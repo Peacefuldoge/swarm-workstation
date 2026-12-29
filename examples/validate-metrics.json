@@ -1,0 +1,26 @@
+{
+  "goal": "为本项目已有的协作统计 JSON 导出添加 Python 离线校验工具及独立测试。先阅读 host/metrics.mjs 和相关测试确认五个字段。仅新建两个文件：tools/validate_metrics.py 与 tests/test_validate_metrics.py。实现作者和测试作者分别使用不同的候选厂商，测试作者需要先收到实现并独立检查接口，所以测试任务必须依赖实现任务。Python 3.10+ 标准库，无第三方依赖。工具提供 validate(text: str) -> bool，输入为 JSON 字符串，仅接受恰好五个规定字段的对象，值均为非负整数，拒绝布尔、重复键、非法 JSON、额外字段，要求 peerMessages 和 pending 各自不超过 messages。命令行 python tools/validate_metrics.py 从标准输入读取并且只输出 OK 或 INVALID，退出码 0 或 1，绝不回显内容。测试用 unittest 从 tools.validate_metrics 导入 validate，覆盖正常和所有边界。不要启动子进程、联网、写入磁盘或导入第三方包。",
+  "scope": [
+    "host/metrics.mjs",
+    "tests/metrics.test.mjs",
+    "tools",
+    "tests/test_validate_metrics.py"
+  ],
+  "team": [
+    {
+      "id": "deepseek",
+      "model": "[\"deepseek-account\",\"deepseek-flash\"]",
+      "role": "主控"
+    },
+    {
+      "id": "antigravity",
+      "role": "候选成员"
+    },
+    {
+      "id": "codex",
+      "role": "候选成员"
+    }
+  ],
+  "minMembers": 2,
+  "maxMembers": 3
+}

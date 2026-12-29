@@ -18,7 +18,7 @@ const host=await serve({
     return '{"report":"已验证","messages":[]}';
   }
 });
-let browser;
+let browser,codeHost;
 try {
   browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_EXECUTABLE});
   const page=await browser.newPage({viewport:{width:1360,height:930}});
@@ -48,4 +48,29 @@ try {
     {members:2,sessions:0,messages:5,peerMessages:1,pending:0});
   assert.deepEqual(errors,[]);
   console.log('Model change, peer message and timeline verified');
-} finally {await browser?.close();host.close();}
+  const file='tests/probe.test.mjs';
+  const team=['antigravity','codex','deepseek'].map(id=>({id,name:id}));
+  codeHost=await serve({
+    list:team,scrub:String,probe:async()=>({model:'one'}),validate(){},
+    open:()=>({close(){},async ask(prompt){
+      const context=JSON.parse(prompt.split('\n').at(-1));
+      if(context.index)return JSON.stringify({read:['host/metrics.mjs']});
+      assert.ok(context.sources['host/metrics.mjs']);
+      return JSON.stringify({jobs:[
+        {id:'M1',provider:'codex',task:'write',files:['host/metrics.mjs'],dependsOn:[]},
+        {id:'M2',provider:'deepseek',task:'test',files:[file],dependsOn:['M1']}
+      ],tests:[file]});
+    }})
+  },':memory:',{plan:{goal:'check UI',scope:['host/metrics.mjs',file],team,maxMembers:2},
+    root:process.cwd(),pauseAfter:'plan'});
+  await page.goto(codeHost.url);
+  page.once('dialog',dialog=>dialog.accept());
+  await page.click('#develop');
+  await page.locator('#dependencies svg').waitFor();
+  await page.locator('#resume').waitFor();
+  assert.equal(await page.locator('#status').innerText(),'已暂停');
+  assert.equal(await page.locator('#team select').first().inputValue(),'antigravity');
+  assert.match(await page.locator('#dependencies').innerText(),/M1 → M2 · deepseek/);
+  assert.deepEqual(errors,[]);
+  console.log('Code lead, dependency graph and resume control verified');
+} finally {await browser?.close();await host.close();await codeHost?.close();}

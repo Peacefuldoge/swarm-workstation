@@ -33,13 +33,18 @@ export async function providers() {
   const {scrub} = await load('process');
   const config = settings({file:env.SWARM_BRIDGE_CONFIG});
   const registry = config.providers;
+  const desktop=join(homedir(),'AppData/Local/Programs/DeepSeek Harness');
+  const packaged=!env.SWARM_DSH_BIN&&process.platform==='win32'&&
+    existsSync(join(desktop,'resources/runtime/cli/bin/dsh.cmd'))&&existsSync(join(desktop,'resources/app.asar'));
   const cli = env.SWARM_DSH_BIN || [
-    join(homedir(),'AppData/Local/Programs/DeepSeek Harness/resources/app/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js'),
+    join(desktop,'resources/app/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js'),
     join(homedir(),'Work/deepseek-harness/apps/cli/lib/bin.js')
   ].find(existsSync);
   if (!registry.has('deepseek')) registry.set('deepseek', {
     id:'deepseek', name:'DeepSeek Harness', kind:'acp', available:!!cli && existsSync(cli),
-    command:process.execPath, args:[cli,'acp']
+    command:process.execPath, args:[cli,'acp'],
+    ...(packaged&&{command:join(desktop,'DeepSeek Harness.exe'),available:existsSync(join(desktop,'DeepSeek Harness.exe')),
+      electronNode:true,args:['--expose-internals',join(desktop,'resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js'),'acp']})
   });
   const api = localApi(env.SWARM_LOCAL_URL || 'http://127.0.0.1:11434/v1');
   const localEfforts = JSON.parse(env.SWARM_LOCAL_EFFORTS || '{}');
@@ -94,10 +99,10 @@ export async function providers() {
       throw Error('请重新检测模型和思考强度');
   }
 
-  function open(spec,onSession) {
+  function open(spec,onSession,sourceFiles=false) {
     validate(spec);
     const {id,model,effort}=spec;
-    if (id!=='local') return resident({provider:registry.get(id),model,effort,onSession,
+    if (id!=='local') return resident({provider:registry.get(id),model,effort,onSession,sourceFiles,
       timeoutMs:config.timeoutMs});
     const history=[];
     return {
@@ -112,7 +117,7 @@ export async function providers() {
         if(answer?.finish_reason!=='stop'||typeof text!=='string'||!text.trim()||text.length>64000)
           throw Error('本机模型未完整交付');
         history.push(input,{role:'assistant',content:text});
-        return scrub(text,64000);
+        return sourceFiles?text:scrub(text,64000);
       },
       async close(){history.length=0;}
     };

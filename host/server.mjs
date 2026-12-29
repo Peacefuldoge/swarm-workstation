@@ -1,10 +1,11 @@
 import {createServer} from 'node:http';
 import {randomBytes} from 'node:crypto';
-import {readFileSync} from 'node:fs';
+import {readFileSync,realpathSync} from 'node:fs';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {store} from './store.mjs';
 import {summarize} from './metrics.mjs';
 import {develop} from './code.mjs';
+import {options,bounds} from './planner.mjs';
 import {providers} from './providers.mjs';
 import {startTeam} from './team.mjs';
 
@@ -20,9 +21,12 @@ const pages = new Map([
   ['panel/panel.css',asset(panel+'panel.css')]
 ]);
 
-export async function serve(runtime,file=':memory:',code) {
+export async function serve(runtime,file=':memory:',code,lead) {
+  if(lead&&!runtime.list.some(p=>p.id===lead))throw Error('指定的主控不可用 · '+lead);
   const db=store(file);
   let current,origin,busy=false,closing=false;
+  const compatible=state=>!!code&&state?.schema===4&&state.root===realpathSync(code.root)
+    &&JSON.stringify(state.plan)===JSON.stringify(code.plan);
   const clients=new Set();
   function persist(state){
     db.save(state);
@@ -52,8 +56,10 @@ export async function serve(runtime,file=':memory:',code) {
           return res.end(pages.get(route));
         }
         if (route==='providers') return json(runtime.list);
+        if(route==='lead')return json(lead||code?.plan.team[0].id||null);
         if (route==='code-plan') return json(code?{
-          root:code.root,goal:code.plan.goal,files:code.plan.files,change:code.plan.change,
+          root:code.root,goal:code.plan.goal,files:code.plan.scope||code.plan.files,change:code.plan.change,
+          limits:code.plan.scope?bounds(code.plan):{min:2,max:2},
           providers:code.plan.team.map(p=>p.id)
         }:null);
         if (route==='events') {
@@ -78,9 +84,10 @@ export async function serve(runtime,file=':memory:',code) {
           const record=entry||(id&&db.read(id));
           const isCode=record?.kind==='code';
           const checks=isCode?record.checks.map(({sha,test,review})=>({
-            sha,passed:test.passed,approved:review?.approved
+            sha,passed:test.passed,approved:review?.approved,suites:test.suites
           })):[];
-          return json({id,status:entry?.archive?'archive':status,result,sessions,readOnly:isCode,
+          return json({id,status:entry?.archive?'archive':status,result,sessions,readOnly:isCode&&!compatible(record),
+            graph:view?.graph,pending:isCode?Object.keys(record.pending||{}):[],phase:record?.phase,
             checks,running:current?.run.status==='running'});
         }
       }
@@ -94,17 +101,28 @@ export async function serve(runtime,file=':memory:',code) {
       }
       const data=JSON.parse(body);
       if (route==='probe') return json(await runtime.probe(data.id,data.model));
-      if(route==='code'&&code){
+      const prior=route==='resume'?db.read(data.id):null;
+      if(code&&(route==='code'||(route==='resume'&&prior?.kind==='code'))){
         if(busy||closing||current?.run.status==='running')return json({error:'已有任务运行'},409);
+        if(prior&&(!compatible(prior)||!['paused','failed'].includes(prior.run.status)))throw Error('原计划或仓库不匹配');
         const ctrl=new AbortController();
-        const job={cancel:()=>ctrl.abort()};
+        const job={pause:()=>ctrl.abort(),cancel:()=>ctrl.abort(Error('cancel'))};
+        const ready=Promise.withResolvers();
+        busy=true;
         job.finished=develop(code.plan,runtime,state=>{
           job.run=state.run;
           persist(state);
-        },ctrl.signal,code.root).catch(e=>console.error(runtime.scrub(e.message,300)));
-        if(!job.run)throw Error('无法启动，请检查代码计划');
-        current=job;
-        return json({id:job.run.id});
+          ready.resolve();
+        },ctrl.signal,code.root,prior,prior?undefined:code.pauseAfter).catch(e=>{
+          ready.reject(e);
+          console.error(runtime.scrub(e.message,300));
+        });
+        try{
+          await ready.promise;
+          if(closing){job.pause();throw Error('服务正在关闭');}
+          current=job;
+          return json({id:job.run.id});
+        }finally{busy=false;}
       }
       if (route==='start'||route==='resume') {
         if (busy||closing||current?.run.status==='running') return json({error:'请先结束当前批次'},409);
@@ -124,7 +142,7 @@ export async function serve(runtime,file=':memory:',code) {
       }
       if (route==='cancel'||route==='pause') {
         if(current?.run.status!=='running'||data.id!==current.run.id)throw Error('当前批次已改变，请刷新');
-        if(!current[route])throw Error('代码交付不支持暂停');
+        if(!current[route])throw Error('当前批次不支持此操作');
         current[route]();
         await current.finished;
         return json({});
@@ -146,12 +164,10 @@ export async function serve(runtime,file=':memory:',code) {
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
-  const code=process.argv[2]==='--code'?{
-    plan:JSON.parse(readFileSync(process.argv[3],'utf8').replace(/^\uFEFF/,'')),
-    root:process.argv[4]||process.cwd()
-  }:undefined;
+  const opts=options(process.argv.slice(2));
+  const code=opts.plan?opts:undefined;
   const host=await serve(await providers(),process.env.SWARM_DB ||
-    fileURLToPath(new URL('../.swarm-local/tasks.sqlite',import.meta.url)),code);
+    fileURLToPath(new URL('../.swarm-local/tasks.sqlite',import.meta.url)),code,opts.lead);
   console.log('本机蜂群工作台（私有地址，请勿分享）\n'+host.url+'\nCtrl+C 停止');
   process.once('SIGINT',host.close);
   process.once('SIGTERM',host.close);

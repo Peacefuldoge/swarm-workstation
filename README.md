@@ -1,16 +1,16 @@
 # Swarm Workstation · 蜂群工作台
 
-## v0.3.0 联合工作台
+## v0.4.0 联合工作台
 
-在浏览器里选择主控和 2–4 名成员。DeepSeek Harness、Antigravity、Codex 和本机兼容模型都可以担任主控。每个角色在当前批次复用一个会话，收到消息后独立工作。协作图实时显示投递和处理状态，SQLite 保留任务与回放。无需先打开 Codex 对话。
+代码任务可自动规划 1–8 名成员，文字协作可选 2–4 名成员。DeepSeek Harness、Antigravity、Codex 和本机兼容模型都可以担任主控。每个角色在当前批次复用一个会话，收到消息后独立工作。协作图实时显示投递和处理状态，SQLite 保留任务与回放。无需先打开 Codex 对话。
 
 ### 安装和启动
 
 需要 Git、Node.js 22.16 或更高版本（含 npm 和内置 node:sqlite）、现代浏览器，以及所选模型的客户端和使用权限。两仓库的版本分支需配套使用。在空的父目录运行以下命令。Windows PowerShell 若限制 npm 脚本，可用 npm.cmd。
 
 ```sh
-git clone --branch release/v0.3.0 https://github.com/Peacefuldoge/swarm-bridge.git
-git clone --branch release/v0.3.0 https://github.com/Peacefuldoge/swarm-workstation.git
+git clone --branch release/v0.4.0 https://github.com/Peacefuldoge/swarm-bridge.git
+git clone --branch release/v0.4.0 https://github.com/Peacefuldoge/swarm-workstation.git
 cd swarm-bridge
 npm ci --omit=dev --ignore-scripts
 cd ../swarm-workstation
@@ -28,23 +28,38 @@ node host/server.mjs
 
 默认数据库为 `.swarm-local/tasks.sqlite`，含明文任务、消息和结果。不要上传或共享。重启后从「任务记录」选择暂停的任务，点击「从检查点继续」。未确认的请求可能再次计费。独立运行的 Bridge 可通过同一个绝对路径 `SWARM_DB` 保存只读快照。[客户端设置、历史记录和验证方法](host/README.md)
 
-### 代码协作与合并
+### 切换主控
 
-准备一个已有提交、位于可信目录的 Git 仓库，配置 Git 提交姓名和邮箱，并确保可写入仓库及同级目录。代码交付需两个仓库的 v0.3.0 版本，建议 Node.js 26。示例使用 DeepSeek Harness 账户模型、Antigravity 和 Codex。三者都要登录，运行会消耗额度。
+在 Workstation 根目录任选一条命令，同一个数据库只启动一个服务。Workstation 负责调度、Git 和状态保存。所选客户端负责规划和审查，文字模式可在页面切换。DeepSeek Harness 与 Antigravity 经 ACP 连接，Codex 经 app-server 连接，工作台自动启动这些连接。
 
-用 [示例计划](examples/metrics.json) 在空的新仓库复现统计模块开发，命令如下。示例分阶段增加验收要求，请勿对已包含该功能的版本重复运行。
+| 主控 | 文字协作 | 代码协作（先准备下方示例仓库） |
+| --- | --- | --- |
+| DeepSeek Harness | `node host/server.mjs --lead deepseek` | `node host/server.mjs --code examples/validate-metrics.json ../validator-demo --lead deepseek --max-members 3` |
+| Antigravity | `node host/server.mjs --lead antigravity` | `node host/server.mjs --code examples/validate-metrics.json ../validator-demo --lead antigravity --max-members 3` |
+| Codex | `node host/server.mjs --lead codex` | `node host/server.mjs --code examples/validate-metrics.json ../validator-demo --lead codex --max-members 3` |
+
+### 自动规划、开发和续作
+
+准备一个已有提交的可信 Git 仓库，配置提交姓名和邮箱，确保可写入仓库及同级目录。建议 Node.js 26。下面的[示例计划](examples/validate-metrics.json)需要三个客户端都已登录、DeepSeek 账户模型可用和 Python 3.10+。模型调用会消耗额度。新版已经包含校验工具，请用旧版作为开发目标。
 
 ```sh
-git init ../metrics-demo
-git -C ../metrics-demo commit --allow-empty -m "Baseline"
-node host/server.mjs --code examples/metrics.json ../metrics-demo
+git clone --branch release/v0.3.0 https://github.com/Peacefuldoge/swarm-workstation.git ../validator-demo
 ```
 
-打开终端地址，检查固定计划并点击「在独立分支开发并验收」。也可关闭服务后用 `node host/code.mjs --apply examples/metrics.json ../metrics-demo` 直接执行。浏览器不能自行指定仓库、测试命令或写入范围。
+运行上表中的一条代码协作命令，在浏览器核对仓库、目标和授权范围后确认。也可以关闭服务，在终端直接运行。以下示例在两名或三名成员交付后暂停，使用输出的任务 ID 继续。
 
-你指定目标、可读写的文件清单、测试文件和三个角色。主控据此自动分工。两名成员分别编写实现和测试，Bridge 在独立工作树写入提交。每次集成都从固定基线生成新候选版本，运行 Node 测试，主控用独立会话审查差异和结果。问题按文件退给原作者。只有通过测试和审查的同一提交才能快进合入新建的 `swarm/…` 集成分支。原分支保持不变，不自动推送。
+```sh
+node host/code.mjs --apply examples/validate-metrics.json ../validator-demo --lead deepseek --max-members 3 --pause-after work
+node host/code.mjs --resume TASK_ID
+```
 
-当前适用于小型文本改动和无需额外依赖的 Node 测试。只在可信项目和隔离环境中运行生成的代码。详见[权限、限制和分支验收](host/README.md#代码交付)。
+自定义计划时写明目标、候选客户端和可读写路径 `scope`。主控查看 Git 目录，自选相关文件，决定人数、分工和依赖。页面展示依赖图。成员在独立工作树提交，上游交付后立即解锁下游。Bridge 根据计划中的测试文件选择 Node、Python unittest 或 Rust Cargo，可混合执行。独立会话审查差异和测试结果，问题交回原作者修复。通过后快进合入专用 `swarm/…` 分支，保留原分支，不自动推送。
+
+`--plan-only` 可先查看规划并暂停。授权目录中的内容可能发送给多家厂商，生成的测试会在本机执行。请使用可信项目和隔离环境。[计划字段、工具链与断点限制](host/README.md#代码交付)
+
+### 离线校验协作统计
+
+在 PowerShell 中执行 `Get-Content -Raw ./swarm-metrics.json | python tools/validate_metrics.py`。工具只输出 `OK` 或 `INVALID`，退出码分别为 0 和 1。它检查字段集合、重复键、非负整数及消息数约束。[三方开发、断点续作与返工记录](docs/validation-v0.4.md)
 
 ### 导出协作统计
 

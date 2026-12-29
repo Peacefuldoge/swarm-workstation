@@ -32,7 +32,8 @@ export function store(file=':memory:'){
       if(status!=='running')continue;
       const state=read(id);
       if(state.kind==='code'){
-        Object.assign(state.run,{kind:'code',status:'failed',end:Date.now(),result:'代码任务中断，请核查保留的工作树和分支。'});
+        Object.assign(state.run,{kind:'code',status:state.schema===4?'paused':'failed',end:Date.now(),
+          result:state.schema===4?'代码任务中断，可从最近检查点继续 · '+id:'旧版任务仅可回放'});
         save(state);
         continue;
       }
