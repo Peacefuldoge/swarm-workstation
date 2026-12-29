@@ -60,6 +60,24 @@ def _split_stdin_lines(raw: str) -> list[str]:
     return lines
 
 
+def _dump_metrics(merged: dict[str, int]) -> str:
+    """Serialize metrics while allowing arbitrarily long decimal integers."""
+    get_limit = getattr(sys, "get_int_max_str_digits", None)
+    set_limit = getattr(sys, "set_int_max_str_digits", None)
+    if get_limit is None or set_limit is None:
+        return json.dumps(merged, separators=(",", ":"))
+
+    previous_limit = get_limit()
+    if previous_limit == 0:
+        return json.dumps(merged, separators=(",", ":"))
+
+    set_limit(0)
+    try:
+        return json.dumps(merged, separators=(",", ":"))
+    finally:
+        set_limit(previous_limit)
+
+
 def main() -> int:
     """Read one JSON batch per stdin line and print the summed JSON."""
     try:
@@ -75,7 +93,7 @@ def main() -> int:
         return 1
 
     try:
-        output = json.dumps(merged, separators=(",", ":"))
+        output = _dump_metrics(merged)
     except (TypeError, ValueError, OverflowError):
         print("INVALID")
         return 1
