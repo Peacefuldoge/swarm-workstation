@@ -34,6 +34,7 @@ export function summarize(run) {
 
   let messages = 0;
   let peerMessages = 0;
+  let pending = 0;
   if (agents !== null && events !== null) {
     for (let i = 0; i < events.length; i += 1) {
       const event = events[i];
@@ -51,6 +52,14 @@ export function summarize(run) {
       if (who !== ROOT_PATH && to !== ROOT_PATH) {
         peerMessages += 1;
       }
+      const { messageId, ack } = event;
+      if (
+        typeof messageId === 'string' &&
+        messageId.length > 0 &&
+        !(typeof ack === 'number' && Number.isFinite(ack) && ack >= 0)
+      ) {
+        pending += 1;
+      }
     }
   }
 
@@ -59,5 +68,6 @@ export function summarize(run) {
     sessions,
     messages,
     peerMessages,
+    pending,
   };
 }
