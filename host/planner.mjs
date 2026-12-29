@@ -73,6 +73,13 @@ export async function explorePlan(plan,bridge,root,ask,log){
   const context={goal:plan.goal,scope:plan.scope,files:plan.files,tests:plan.tests,
     providers:plan.team.slice(1).map(s=>s.id),min,max};
   log('lead','progress','索引授权范围内 '+repo.index.length+' 个文件'+(repo.truncated?'（已截断）':''));
+  if(plan.native){
+    if(repo.base!==plan.native.base)throw Error('原生会话探索后基线改变，请重新探索');
+    const sources=await repo.read(plan.native.read);
+    if(plan.native.read.length)log('lead','progress','原生对话已检查 '+plan.native.read.join('、'));
+    if(plan.native.read.length)context.inspected=sources;
+    if(plan.native.jobs)return {...graph(plan.native,plan,bridge),sources,base:repo.base};
+  }
   const selection=await ask('lead','根据目标和 Git 文件目录自主选择最相关的 0–8 个已有文件阅读。只返回 {"read":["相对路径"]}，必须来自 index。',
     {...context,index:repo.index});
   const sources=await repo.read(selection.read);

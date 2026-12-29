@@ -152,7 +152,7 @@ export async function serve(runtime,file=':memory:',code,lead) {
   });
   await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
   origin='http://127.0.0.1:'+server.address().port;
-  return {url:origin+prefix,async close(){
+  return {url:origin+prefix,snapshot:()=>current?.run.id?db.read(current.run.id):null,async close(){
     if(closing)return;
     closing=true;
     if(current?.run.status==='running')(current.pause||current.cancel)();

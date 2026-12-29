@@ -1,14 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, rmdir } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const env = process.env;
 const localFile = new URL('../.swarm-local/bridge-path', import.meta.url);
 const bridge = env.SWARM_BRIDGE_HOME || (existsSync(localFile)
-  ? readFileSync(localFile, 'utf8').trim() : resolve('../swarm-bridge'));
-const load = name => import(pathToFileURL(join(bridge, 'src', name + '.js')));
+  ? readFileSync(localFile, 'utf8').trim() : fileURLToPath(new URL('../../swarm-bridge',import.meta.url)));
+export const load = name => import(pathToFileURL(join(bridge, 'src', name + '.js')));
 export const delivery=()=>load('delivery');
 
 export function localApi(base) {
@@ -122,5 +122,5 @@ export async function providers() {
       async close(){history.length=0;}
     };
   }
-  return {list,probe,open,validate,scrub};
+  return {list,probe,open,validate,scrub,client:id=>registry.get(id)};
 }

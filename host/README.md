@@ -4,7 +4,7 @@
 
 ## 启动
 
-使用 Node.js 22.16+ 和 Git。将两个仓库放在同级目录，并切换到两个仓库的 `release/v0.4.0` 分支。只加载可信的 Bridge 代码与客户端配置。从 Workstation 仓库根目录执行以下命令。
+使用 Node.js 22.16+ 和 Git。将两个仓库放在同级目录，并切换到两个仓库的 `release/v0.5.0` 分支。只加载可信的 Bridge 代码与客户端配置。从 Workstation 仓库根目录执行以下命令。
 
 ```powershell
 npm.cmd --prefix ../swarm-bridge ci --omit=dev --ignore-scripts
@@ -14,6 +14,32 @@ node host/server.mjs
 如果 Bridge 位于其他目录，先将 `SWARM_BRIDGE_HOME` 设为其绝对路径，或者把路径单独一行写入不入库的 `.swarm-local/bridge-path`。在对应 Bridge 目录安装依赖。
 
 文字模式可追加 `--lead deepseek`、`--lead antigravity` 或 `--lead codex` 指定主控。打开终端打印的私有地址。逐行选择客户端、点击「检测模型」、选择模型和思考强度，然后填写共同目标并点击「开始协作」。模型检测不提交推理任务，ACP 客户端会初始化空会话，可能写入自己的配置或日志。模型改变后重新查询可用档位，开始后该批次使用固定配置。Ctrl+C 退出。
+
+## 原生对话
+
+完成依赖安装并登录相应客户端。下列三条命令任选需要的客户端，注册后重新打开目标项目或重启客户端。把仓库路径换成自己的绝对路径，省略 `--root` 时绑定启动命令所在的 Git 根目录。
+
+```powershell
+node host/chat.mjs deepseek --register --root D:\Projects\MyRepo --scope src --scope tests
+node host/chat.mjs antigravity --register --root D:\Projects\MyRepo --scope src --scope tests
+node host/chat.mjs codex --register --root D:\Projects\MyRepo --scope src --scope tests
+```
+
+- DeepSeek 桌面版需先启动一次。命令在 `~/.dsh/profiles/desktop/cordis.patch.yml` 追加带标记的 dsh-mcp-client 插件配置，保留原有设置并创建 .bak 备份。支持 DSH_HOME。关闭客户端后可删除 BEGIN 和 END swarm-workstation 之间的整个配置块（包括标记）或恢复备份。若仅希望启动临时原生 Web 对话，执行 `node host/chat.mjs deepseek`。
+- Antigravity 使用 `agy mcp add` 注册，之后可打开原生客户端或运行 `node host/chat.mjs antigravity` 启动已注册的 CLI。用 `agy mcp remove workstation` 解除绑定。
+- Codex 使用 `codex mcp add` 注册。用 `codex mcp remove workstation` 解除。只希望当前终端会话启用时，改用 `node host/chat.mjs codex`。
+- 注册会更新用户级同名条目，每个客户端一次绑定一个项目。用 `--config` 代替 `--register` 可预览。持久绑定要求原生主控传入本次对话的 Git 根路径，工作台检查它与注册目录是否一致。工具不能自行把目标切换到其他路径。注册的绝对程序路径如因升级改变，请重新注册。
+- `--scope` 可重复指定目录或文件，省略时默认 `.`。原生模式默认上限 4 名成员，可用 `--max-members 1` 到 `--max-members 8` 限制。对话可以再降低上限。默认成员从另外两个已安装的客户端选取，至少需要一个。DeepSeek 后台会话默认使用账户模型，可在启动前设置 `SWARM_DSH_MODEL` 为 ACP 公布的完整模型标识。客户端必须能继承这些环境变量。
+
+### 在原生对话中使用
+
+> 用 Workstation 启动蜂群，探索当前项目，给解析器增加空输入处理并写回归测试。两家厂商分别实现和测试。等测试、审查和合并都结束后报告提交。
+
+原生主控先用 `swarm_explore` 浏览允许的文件名，再通过 read 选择源码。可直接给 `swarm_start` 传入分工和测试文件路径，或者只传目标和人数上限，由同一厂商的独立会话规划。用户无需手写调用参数。原生对话、后台规划、独立审查和成员各自拥有上下文，不共享客户端的隐藏历史。测试路径必须是文件名，不能传命令。
+
+`swarm_status` 返回当前批次及检查结果。`swarm_panel` 在系统浏览器打开私有回环地址，链接不作为工具结果交给模型。启动时默认自动打开，可在绑定时加 `--no-open`。断开对话后，本地服务可能停止。重新打开同一项目，请主控查询状态并用 `swarm_resume` 继续已暂停或失败的批次。确认前请检查执行范围和可能重复的模型开销。
+
+原生会话使用工作台目录中的 `.swarm-local/chat-*.sqlite`，按仓库、主控、范围和人数上限隔离，独立于普通网页的 tasks.sqlite。同一绑定一次只运行一个调度器。数据库含明文数据，不应上传。请对可信项目使用最小授权路径，仅在隔离环境执行生成的代码。更多限制见[代码交付](#代码交付)。
 
 ## 客户端
 
