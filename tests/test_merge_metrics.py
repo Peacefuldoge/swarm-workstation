@@ -7,6 +7,7 @@ import json
 import runpy
 import sys
 import unittest
+import warnings
 from unittest import mock
 
 import tools.merge_metrics as merge_metrics_module
@@ -43,14 +44,15 @@ def _make_batch(
     )
 
 
-def _run_main(stdin_text: str) -> tuple[int, str]:
+def _run_main(stdin_text: str) -> tuple[int, str, str]:
     stdin = io.StringIO(stdin_text)
     stdout = io.StringIO()
+    stderr = io.StringIO()
     with mock.patch.object(sys, "stdin", stdin), mock.patch.object(
         sys, "stdout", stdout
-    ):
+    ), mock.patch.object(sys, "stderr", stderr):
         code = main()
-    return code, stdout.getvalue()
+    return code, stdout.getvalue(), stderr.getvalue()
 
 
 class TestMergeMetrics(unittest.TestCase):
@@ -280,7 +282,6 @@ class TestMergeMetrics(unittest.TestCase):
                     merge_metrics([raw])
 
     def test_numeric_constraints_rejected(self) -> None:
-        # Negative values in each field
         for field in EXPECTED_FIELDS:
             payload = {
                 "members": 1,
@@ -294,7 +295,6 @@ class TestMergeMetrics(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     merge_metrics([json.dumps(payload)])
 
-        # peerMessages > messages and pending > messages
         invalid_relations = [
             _make_batch(1, 1, 3, 4, 0),
             _make_batch(1, 1, 0, 1, 0),
@@ -306,7 +306,6 @@ class TestMergeMetrics(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     merge_metrics([raw])
 
-        # Batch-level violation must fail even if aggregate totals would satisfy <= messages
         generous_batch = _make_batch(1, 1, 100, 0, 0)
         violating_batch = _make_batch(1, 1, 1, 2, 0)
         with self.assertRaises(ValueError):
@@ -340,6 +339,24 @@ class TestMergeMetrics(unittest.TestCase):
 class TestMergeMetricsCLI(unittest.TestCase):
     """In-process CLI tests for main() and python -m tools.merge_metrics."""
 
+    def _run_module_as_main(self, stdin_text: str) -> tuple[object, str, str]:
+        stdin = io.StringIO(stdin_text)
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with mock.patch.dict(sys.modules):
+            sys.modules.pop("tools.merge_metrics", None)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                with mock.patch.object(sys, "stdin", stdin), mock.patch.object(
+                    sys, "stdout", stdout
+                ), mock.patch.object(sys, "stderr", stderr):
+                    with self.assertRaises(SystemExit) as ctx:
+                        runpy.run_module(
+                            "tools.merge_metrics", run_name="__main__"
+                        )
+        self.assertEqual(caught, [])
+        return ctx.exception.code, stdout.getvalue(), stderr.getvalue()
+
     def test_main_single_batch_with_and_without_trailing_newline(self) -> None:
         batch = _make_batch(4, 6, 12, 5, 3)
         expected = {
@@ -349,10 +366,11 @@ class TestMergeMetricsCLI(unittest.TestCase):
             "peerMessages": 5,
             "pending": 3,
         }
-        for stdin_text in (batch, batch + "\n", batch + "\r\n"):
+        for stdin_text in (batch, batch + "\n", batch + "\r\n", batch + "\r"):
             with self.subTest(stdin_text=repr(stdin_text)):
-                code, output = _run_main(stdin_text)
+                code, output, err = _run_main(stdin_text)
                 self.assertEqual(code, 0)
+                self.assertEqual(err, "")
                 self.assertTrue(output.endswith("\n"))
                 lines = output.splitlines()
                 self.assertEqual(len(lines), 1)
@@ -377,10 +395,12 @@ class TestMergeMetricsCLI(unittest.TestCase):
             f"{b1}\n{b2}\n{b3}\n",
             f"{b1}\n{b2}\n{b3}",
             f"{b1}\r\n{b2}\r\n{b3}\r\n",
+            f"{b1}\r{b2}\r{b3}\r",
         ):
             with self.subTest(stdin_text=repr(stdin_text)):
-                code, output = _run_main(stdin_text)
+                code, output, err = _run_main(stdin_text)
                 self.assertEqual(code, 0)
+                self.assertEqual(err, "")
                 lines = output.splitlines()
                 self.assertEqual(len(lines), 1)
                 self.assertTrue(validate(lines[0]))
@@ -388,8 +408,9 @@ class TestMergeMetricsCLI(unittest.TestCase):
 
     def test_main_all_zero_batches(self) -> None:
         zero = _make_batch(0, 0, 0, 0, 0)
-        code, output = _run_main(f"{zero}\n{zero}\n")
+        code, output, err = _run_main(f"{zero}\n{zero}\n")
         self.assertEqual(code, 0)
+        self.assertEqual(err, "")
         lines = output.splitlines()
         self.assertEqual(len(lines), 1)
         self.assertTrue(validate(lines[0]))
@@ -417,12 +438,35 @@ class TestMergeMetricsCLI(unittest.TestCase):
             f"{b1}\n\n{b2}\n",
             f"{b1}\n   \n{b2}\n",
             f"{b1}\r\n\r\n{b2}\r\n",
+            f"{b1}\r\r{b2}\r",
         ]
         for stdin_text in invalid_inputs:
             with self.subTest(stdin_text=repr(stdin_text)):
-                code, output = _run_main(stdin_text)
+                code, output, err = _run_main(stdin_text)
                 self.assertEqual(code, 1)
                 self.assertEqual(output, "INVALID\n")
+                self.assertEqual(err, "")
+
+    def test_main_nonstandard_line_separators_rejected(self) -> None:
+        b1 = _make_batch(1, 2, 5, 2, 1)
+        b2 = _make_batch(3, 4, 6, 1, 2)
+        separators = (
+            "\x0b",
+            "\x0c",
+            "\x1c",
+            "\x1d",
+            "\x1e",
+            "\x85",
+            "\u2028",
+            "\u2029",
+        )
+        for sep in separators:
+            for stdin_text in (f"{b1}{sep}{b2}\n", f"{b1}{sep}\n", f"{b1}{sep}"):
+                with self.subTest(sep=repr(sep), stdin_text=repr(stdin_text)):
+                    code, output, err = _run_main(stdin_text)
+                    self.assertEqual(code, 1)
+                    self.assertEqual(output, "INVALID\n")
+                    self.assertEqual(err, "")
 
     def test_main_invalid_batch_mixed_in_outputs_only_invalid(self) -> None:
         valid = _make_batch(2, 3, 10, 4, 2)
@@ -445,39 +489,81 @@ class TestMergeMetricsCLI(unittest.TestCase):
         ]
         for stdin_text in invalid_inputs:
             with self.subTest(stdin_text=repr(stdin_text)):
-                code, output = _run_main(stdin_text)
+                code, output, err = _run_main(stdin_text)
                 self.assertEqual(code, 1)
                 self.assertEqual(output, "INVALID\n")
+                self.assertEqual(err, "")
+
+    def test_main_sum_exceeds_int_max_str_digits_outputs_only_invalid(
+        self,
+    ) -> None:
+        get_limit = getattr(sys, "get_int_max_str_digits", None)
+        if get_limit is None:
+            self.skipTest("sys.get_int_max_str_digits is unavailable")
+        limit = get_limit()
+        if limit <= 0:
+            self.skipTest("int_max_str_digits limit is disabled")
+
+        digits = "6" + "0" * (limit - 1)
+        batch = (
+            f'{{"members":1,"sessions":1,"messages":{digits},'
+            '"peerMessages":0,"pending":0}'
+        )
+        self.assertTrue(validate(batch))
+        merged = merge_metrics([batch, batch])
+        self.assertEqual(merged["messages"], 2 * int(digits))
+
+        code, output, err = _run_main(f"{batch}\n{batch}\n")
+        self.assertEqual(code, 1)
+        self.assertEqual(output, "INVALID\n")
+        self.assertEqual(err, "")
+
+    def test_main_serialization_errors_output_only_invalid(self) -> None:
+        valid = _make_batch(1, 2, 3, 1, 1)
+        errors: list[Exception] = [
+            ValueError("serialization failed"),
+            TypeError("not JSON serializable"),
+            OverflowError("integer overflow"),
+        ]
+        for exc in errors:
+            with self.subTest(exc=type(exc).__name__):
+                with mock.patch.object(
+                    merge_metrics_module.json, "dumps", side_effect=exc
+                ):
+                    code, output, err = _run_main(f"{valid}\n")
+                self.assertEqual(code, 1)
+                self.assertEqual(output, "INVALID\n")
+                self.assertEqual(err, "")
 
     def test_main_stdin_read_errors(self) -> None:
         errors: list[Exception] = [
             OSError("broken pipe"),
             UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte"),
+            ValueError("I/O operation on closed file."),
         ]
         for exc in errors:
             with self.subTest(exc=type(exc).__name__):
                 failing_stdin = mock.Mock()
                 failing_stdin.read.side_effect = exc
                 stdout = io.StringIO()
+                stderr = io.StringIO()
                 with mock.patch.object(
                     sys, "stdin", failing_stdin
-                ), mock.patch.object(sys, "stdout", stdout):
+                ), mock.patch.object(sys, "stdout", stdout), mock.patch.object(
+                    sys, "stderr", stderr
+                ):
                     code = main()
                 self.assertEqual(code, 1)
                 self.assertEqual(stdout.getvalue(), "INVALID\n")
+                self.assertEqual(stderr.getvalue(), "")
 
     def test_run_module_as_main_success(self) -> None:
         b1 = _make_batch(1, 2, 8, 3, 1)
         b2 = _make_batch(4, 5, 12, 7, 6)
-        stdin = io.StringIO(f"{b1}\n{b2}\n")
-        stdout = io.StringIO()
-        with mock.patch.object(sys, "stdin", stdin), mock.patch.object(
-            sys, "stdout", stdout
-        ):
-            with self.assertRaises(SystemExit) as ctx:
-                runpy.run_module("tools.merge_metrics", run_name="__main__")
-        self.assertEqual(ctx.exception.code, 0)
-        lines = stdout.getvalue().splitlines()
+        code, output, err = self._run_module_as_main(f"{b1}\n{b2}\n")
+        self.assertEqual(code, 0)
+        self.assertEqual(err, "")
+        lines = output.splitlines()
         self.assertEqual(len(lines), 1)
         self.assertTrue(validate(lines[0]))
         self.assertEqual(
@@ -492,15 +578,12 @@ class TestMergeMetricsCLI(unittest.TestCase):
         )
 
     def test_run_module_as_main_invalid(self) -> None:
-        stdin = io.StringIO("\n")
-        stdout = io.StringIO()
-        with mock.patch.object(sys, "stdin", stdin), mock.patch.object(
-            sys, "stdout", stdout
-        ):
-            with self.assertRaises(SystemExit) as ctx:
-                runpy.run_module("tools.merge_metrics", run_name="__main__")
-        self.assertEqual(ctx.exception.code, 1)
-        self.assertEqual(stdout.getvalue(), "INVALID\n")
+        for stdin_text in ("", "\n", "not-json\n"):
+            with self.subTest(stdin_text=repr(stdin_text)):
+                code, output, err = self._run_module_as_main(stdin_text)
+                self.assertEqual(code, 1)
+                self.assertEqual(output, "INVALID\n")
+                self.assertEqual(err, "")
 
 
 if __name__ == "__main__":
