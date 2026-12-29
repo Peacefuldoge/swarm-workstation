@@ -31,6 +31,11 @@ export function store(file=':memory:'){
     for(const {id,status} of list.all()){
       if(status!=='running')continue;
       const state=read(id);
+      if(state.kind==='code'){
+        Object.assign(state.run,{kind:'code',status:'failed',end:Date.now(),result:'代码任务中断，请核查保留的工作树和分支。'});
+        save(state);
+        continue;
+      }
       Object.assign(state.run,{status:'paused',end:Date.now(),result:'上次运行中断，继续时可能重发未确认的请求。'});
       save(state);
     }

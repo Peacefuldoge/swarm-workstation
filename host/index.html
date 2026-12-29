@@ -11,6 +11,14 @@
   <label for="history">任务记录</label>
   <select id="history"><option value="">当前批次</option></select>
   <p id="connections"></p>
+  <div id="checks" hidden></div>
+  <details id="codePlan" hidden open>
+    <summary>代码交付 · 固定计划</summary>
+    <p id="scope"></p>
+    <button id="develop">在独立分支开发并验收</button>
+  </details>
+  <button id="export" hidden>导出协作统计 · JSON</button>
+  <p id="privacy" hidden>只导出数量，不含成员身份、任务目标或消息正文。</p>
   <button id="resume" hidden>从检查点继续</button>
   <fieldset>
     <label for="goal">共同目标</label>

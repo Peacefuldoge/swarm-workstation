@@ -20,6 +20,8 @@ small{display:block;margin-top:6px;overflow-wrap:anywhere}
 #cancel{background:#a63424}
 #history,#pause,#resume{width:100%;margin:5px 0 10px}
 #error{color:#a63424}
+#codePlan,#checks{background:white;border:1px solid #cedae4;padding:12px;border-radius:10px;margin-bottom:10px}
+#checks,#scope{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
 article{white-space:pre-wrap;overflow-wrap:anywhere}
 iframe{width:100%;height:100dvh;border:none;background:white}
 @media(max-width:780px){body{display:block}main{height:auto;padding:16px}iframe{height:860px}}

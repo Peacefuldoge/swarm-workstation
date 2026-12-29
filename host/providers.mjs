@@ -9,6 +9,7 @@ const localFile = new URL('../.swarm-local/bridge-path', import.meta.url);
 const bridge = env.SWARM_BRIDGE_HOME || (existsSync(localFile)
   ? readFileSync(localFile, 'utf8').trim() : resolve('../swarm-bridge'));
 const load = name => import(pathToFileURL(join(bridge, 'src', name + '.js')));
+export const delivery=()=>load('delivery');
 
 export function localApi(base) {
   const url = new URL(base);

@@ -1,6 +1,7 @@
 // Run with the Bridge dev dependencies installed. No model calls.
 import {createRequire} from 'node:module';
 import {join} from 'node:path';
+import {readFile} from 'node:fs/promises';
 import {strict as assert} from 'node:assert';
 import {serve} from '../host/server.mjs';
 const {chromium}=createRequire(join(process.env.SWARM_BRIDGE_HOME,'package.json'))('playwright-core');
@@ -39,6 +40,12 @@ try {
   await page.selectOption('#history',{index:1});
   await panel.locator('.edge.peer').first().waitFor();
   assert.match(await page.locator('#history').inputValue(),/^[a-f0-9-]{36}$/);
+  const download=page.waitForEvent('download');
+  await page.click('#export');
+  const report=await download;
+  assert.equal(report.suggestedFilename(),'swarm-metrics.json');
+  assert.deepEqual(JSON.parse(await readFile(await report.path(),'utf8')),
+    {members:2,sessions:0,messages:5,peerMessages:1,pending:0});
   assert.deepEqual(errors,[]);
   console.log('Model change, peer message and timeline verified');
 } finally {await browser?.close();host.close();}

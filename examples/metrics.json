@@ -1,0 +1,26 @@
+{
+  "goal": "开发工作台的隐私友好协作统计导出模块。M1 创建 host/metrics.mjs，M2 只创建 tests/metrics.test.mjs。纯 Node ESM，无第三方包。导出函数 summarize(run)，输入 run 是对象，agents 是以 /root 和成员路径为键的对象，sessions 是各角色已建立会话次数的映射，events 是 {kind,who,to,ack} 数组。返回仅含数值字段的普通对象，精确字段为 members（不含 /root 的成员数），sessions（所有非负安全整数会话次数之和），messages（kind 严格为 message，收发地址均为 agents 自身键且不同的有效消息数，含主控通信），peerMessages（有效消息中两端都不是 /root 的条数）。缺失输入或集合按空处理，忽略 null 事件，不修改输入，不泄露任何路径、正文、标题或身份。M2 用 node:test 和 node:assert/strict 独立覆盖上述场景，按字段断言以支持未来新增字段。禁止访问外部资源、创建进程、动态加载代码、写文件或终止进程。",
+  "change": "新增数值字段 pending。仅统计有效消息中具有非空字符串 messageId 且未确认的条数。ack 是有限且大于等于 0 的数字才代表已确认，尤其 0 也是已确认。缺少 messageId 的历史消息不计入 pending。添加覆盖这些边界的回归测试。",
+  "files": [
+    "host/metrics.mjs",
+    "tests/metrics.test.mjs"
+  ],
+  "tests": [
+    "tests/metrics.test.mjs"
+  ],
+  "team": [
+    {
+      "id": "deepseek",
+      "model": "[\"deepseek-account\",\"deepseek-flash\"]",
+      "role": "自动分工和独立审查"
+    },
+    {
+      "id": "antigravity",
+      "role": "实现功能"
+    },
+    {
+      "id": "codex",
+      "role": "独立测试"
+    }
+  ]
+}

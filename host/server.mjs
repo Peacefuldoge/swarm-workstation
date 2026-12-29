@@ -3,6 +3,8 @@ import {randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL,fileURLToPath} from 'node:url';
 import {store} from './store.mjs';
+import {summarize} from './metrics.mjs';
+import {develop} from './code.mjs';
 import {providers} from './providers.mjs';
 import {startTeam} from './team.mjs';
 
@@ -18,7 +20,7 @@ const pages = new Map([
   ['panel/panel.css',asset(panel+'panel.css')]
 ]);
 
-export async function serve(runtime,file=':memory:') {
+export async function serve(runtime,file=':memory:',code) {
   const db=store(file);
   let current,origin,busy=false,closing=false;
   const clients=new Set();
@@ -50,6 +52,10 @@ export async function serve(runtime,file=':memory:') {
           return res.end(pages.get(route));
         }
         if (route==='providers') return json(runtime.list);
+        if (route==='code-plan') return json(code?{
+          root:code.root,goal:code.plan.goal,files:code.plan.files,change:code.plan.change,
+          providers:code.plan.team.map(p=>p.id)
+        }:null);
         if (route==='events') {
           res.writeHead(200,{'Content-Type':'text/event-stream','Connection':'keep-alive'});
           res.write(': connected\n\n');
@@ -58,7 +64,9 @@ export async function serve(runtime,file=':memory:') {
           return;
         }
         if(route==='history')return json(db.list());
-        const view=selected?db.read(selected)?.run:current?.run;
+        const entry=selected?db.read(selected):null;
+        const view=selected?entry?.run:current?.run;
+        if(route==='metrics')return view?json(summarize(view)):json({error:'没有可导出的批次'},404);
         if (route==='panel/state' && req.headers['x-swarm-view']==='1') {
           if (!view) return json({runs:[]});
           const {result,...run}=view;
@@ -67,7 +75,13 @@ export async function serve(runtime,file=':memory:') {
         }
         if (route==='status') {
           const {id,status='idle',result='',sessions={}}=view||{};
-          return json({id,status:selected?.startsWith('bridge-')?'archive':status,result,sessions,running:current?.run.status==='running'});
+          const record=entry||(id&&db.read(id));
+          const isCode=record?.kind==='code';
+          const checks=isCode?record.checks.map(({sha,test,review})=>({
+            sha,passed:test.passed,approved:review?.approved
+          })):[];
+          return json({id,status:entry?.archive?'archive':status,result,sessions,readOnly:isCode,
+            checks,running:current?.run.status==='running'});
         }
       }
       if (req.method!=='POST' || req.headers.origin!==origin ||
@@ -80,6 +94,18 @@ export async function serve(runtime,file=':memory:') {
       }
       const data=JSON.parse(body);
       if (route==='probe') return json(await runtime.probe(data.id,data.model));
+      if(route==='code'&&code){
+        if(busy||closing||current?.run.status==='running')return json({error:'已有任务运行'},409);
+        const ctrl=new AbortController();
+        const job={cancel:()=>ctrl.abort()};
+        job.finished=develop(code.plan,runtime,state=>{
+          job.run=state.run;
+          persist(state);
+        },ctrl.signal,code.root).catch(e=>console.error(runtime.scrub(e.message,300)));
+        if(!job.run)throw Error('无法启动，请检查代码计划');
+        current=job;
+        return json({id:job.run.id});
+      }
       if (route==='start'||route==='resume') {
         if (busy||closing||current?.run.status==='running') return json({error:'请先结束当前批次'},409);
         busy=true;
@@ -87,7 +113,7 @@ export async function serve(runtime,file=':memory:') {
           let checkpoint;
           if(route==='resume'){
             checkpoint=db.read(data.id);
-            if(checkpoint?.archive||!['paused','failed'].includes(checkpoint?.run.status))throw Error('任务不可恢复');
+            if(checkpoint?.kind==='code'||checkpoint?.archive||!['paused','failed'].includes(checkpoint?.run.status))throw Error('任务不可恢复');
             for(const spec of checkpoint.team)await runtime.probe(spec.id,spec.model);
           }
           if(closing)throw Error('服务正在关闭');
@@ -98,6 +124,7 @@ export async function serve(runtime,file=':memory:') {
       }
       if (route==='cancel'||route==='pause') {
         if(current?.run.status!=='running'||data.id!==current.run.id)throw Error('当前批次已改变，请刷新');
+        if(!current[route])throw Error('代码交付不支持暂停');
         current[route]();
         await current.finished;
         return json({});
@@ -110,7 +137,7 @@ export async function serve(runtime,file=':memory:') {
   return {url:origin+prefix,async close(){
     if(closing)return;
     closing=true;
-    if(current?.run.status==='running')current.pause();
+    if(current?.run.status==='running')(current.pause||current.cancel)();
     server.close();
     for(const res of clients)res.end();
     server.closeAllConnections();
@@ -119,8 +146,12 @@ export async function serve(runtime,file=':memory:') {
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  const code=process.argv[2]==='--code'?{
+    plan:JSON.parse(readFileSync(process.argv[3],'utf8').replace(/^\uFEFF/,'')),
+    root:process.argv[4]||process.cwd()
+  }:undefined;
   const host=await serve(await providers(),process.env.SWARM_DB ||
-    fileURLToPath(new URL('../.swarm-local/tasks.sqlite',import.meta.url)));
+    fileURLToPath(new URL('../.swarm-local/tasks.sqlite',import.meta.url)),code);
   console.log('本机蜂群工作台（私有地址，请勿分享）\n'+host.url+'\nCtrl+C 停止');
   process.once('SIGINT',host.close);
   process.once('SIGTERM',host.close);
