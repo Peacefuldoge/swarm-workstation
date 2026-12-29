@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { summarize } from '../host/metrics.mjs';
 
-function checkMetrics(result, members, sessions, messages, peerMessages) {
+function checkMetrics(result, members, sessions, messages, peerMessages, pending = 0) {
   assert.ok(result !== null && typeof result === 'object');
   assert.equal(Object.getPrototypeOf(result), Object.prototype);
-  for (const field of ['members', 'sessions', 'messages', 'peerMessages']) {
+  for (const field of ['members', 'sessions', 'messages', 'peerMessages', 'pending']) {
     assert.ok(Object.hasOwn(result, field), `Missing field ${field}`);
     assert.equal(typeof result[field], 'number', `${field} must be a number`);
   }
@@ -13,6 +13,7 @@ function checkMetrics(result, members, sessions, messages, peerMessages) {
   assert.equal(result.sessions, sessions, 'sessions');
   assert.equal(result.messages, messages, 'messages');
   assert.equal(result.peerMessages, peerMessages, 'peerMessages');
+  assert.equal(result.pending, pending, 'pending');
 }
 
 test('missing input and empty collections produce zero counts', () => {
@@ -243,4 +244,161 @@ test('summarize preserves the input, nested values, collection references and ev
     assert.equal(run.events[index], event);
   }
   checkMetrics(result, 2, 4, 2, 1);
+});
+
+test('pending excludes historical messages and empty or non-string message IDs', () => {
+  const agents = { '/root/a': {}, '/root/b': {} };
+  const message = { kind: 'message', who: '/root/a', to: '/root/b' };
+  const events = [
+    { ...message },
+    { ...message, ack: -1 },
+    { ...message, ack: 0 },
+    { ...message, messageId: '' },
+    { ...message, messageId: undefined },
+    { ...message, messageId: null },
+    { ...message, messageId: 0 },
+    { ...message, messageId: 42 },
+    { ...message, messageId: true },
+    { ...message, messageId: false },
+    { ...message, messageId: ['id'] },
+    { ...message, messageId: { id: 'id' } },
+    { ...message, messageId: new String('id') },
+  ];
+  checkMetrics(summarize({ agents, events }), 2, 0, 13, 13, 0);
+});
+
+test('pending counts every unacknowledged message with a nonempty primitive string ID', () => {
+  const agents = { '/root/a': {}, '/root/b': {} };
+  const message = { kind: 'message', who: '/root/a', to: '/root/b' };
+  const events = [
+    { ...message, messageId: '0' },
+    { ...message, messageId: ' ' },
+    { ...message, messageId: '消息-🚀' },
+    { ...message, messageId: 'repeated' },
+    { ...message, messageId: 'repeated' },
+    { ...message, messageId: 'repeated', ack: 0 },
+  ];
+  checkMetrics(summarize({ agents, events }), 2, 0, 6, 6, 5);
+});
+
+test('zero acknowledgement confirms a message even though zero is falsy', () => {
+  const agents = { '/root': {}, '/root/a': {} };
+  const events = [
+    { kind: 'message', who: '/root', to: '/root/a', messageId: 'zero', ack: 0 },
+    { kind: 'message', who: '/root/a', to: '/root', messageId: 'negative-zero', ack: -0 },
+  ];
+  checkMetrics(summarize({ agents, events }), 1, 0, 2, 0, 0);
+});
+
+test('all finite positive acknowledgements confirm messages including fractions and large numbers', () => {
+  const agents = { '/root/a': {}, '/root/b': {} };
+  const message = { kind: 'message', who: '/root/a', to: '/root/b' };
+  const events = [
+    { ...message, messageId: 'integer', ack: 1 },
+    { ...message, messageId: 'fraction', ack: 0.25 },
+    { ...message, messageId: 'smallest', ack: Number.MIN_VALUE },
+    { ...message, messageId: 'unsafe-integer', ack: Number.MAX_SAFE_INTEGER + 1 },
+    { ...message, messageId: 'largest', ack: Number.MAX_VALUE },
+  ];
+  checkMetrics(summarize({ agents, events }), 2, 0, 5, 5, 0);
+});
+
+test('missing, negative and non-finite acknowledgements leave identified messages pending', () => {
+  const agents = { '/root/a': {}, '/root/b': {} };
+  const message = { kind: 'message', who: '/root/a', to: '/root/b' };
+  const events = [
+    { ...message, messageId: 'missing' },
+    { ...message, messageId: 'undefined', ack: undefined },
+    { ...message, messageId: 'negative', ack: -1 },
+    { ...message, messageId: 'negative-fraction', ack: -0.5 },
+    { ...message, messageId: 'tiny-negative', ack: -Number.MIN_VALUE },
+    { ...message, messageId: 'nan', ack: NaN },
+    { ...message, messageId: 'infinity', ack: Infinity },
+    { ...message, messageId: 'negative-infinity', ack: -Infinity },
+  ];
+  checkMetrics(summarize({ agents, events }), 2, 0, 8, 8, 8);
+});
+
+test('non-numeric acknowledgements never confirm messages through coercion', () => {
+  const agents = { '/root': {}, '/root/a': {} };
+  const message = { kind: 'message', who: '/root/a', to: '/root' };
+  const events = [
+    { ...message, messageId: 'null', ack: null },
+    { ...message, messageId: 'true', ack: true },
+    { ...message, messageId: 'false', ack: false },
+    { ...message, messageId: 'string-zero', ack: '0' },
+    { ...message, messageId: 'string-positive', ack: '123' },
+    { ...message, messageId: 'empty-string', ack: '' },
+    { ...message, messageId: 'array', ack: [0] },
+    { ...message, messageId: 'object', ack: {} },
+    { ...message, messageId: 'boxed-number', ack: new Number(1) },
+    { ...message, messageId: 'bigint', ack: 0n },
+  ];
+  checkMetrics(summarize({ agents, events }), 1, 0, 10, 0, 10);
+});
+
+test('invalid messages cannot contribute to pending even with nonempty IDs and missing acknowledgements', () => {
+  const agents = Object.assign(Object.create({ '/root/inherited': {} }), {
+    '/root': {},
+    '/root/a': {},
+    '/root/b': {},
+  });
+  const events = [
+    null,
+    { kind: 'status', who: '/root/a', to: '/root/b', messageId: 'status' },
+    { kind: 'Message', who: '/root/a', to: '/root/b', messageId: 'wrong-case' },
+    { kind: ['message'], who: '/root/a', to: '/root/b', messageId: 'wrong-type' },
+    { who: '/root/a', to: '/root/b', messageId: 'missing-kind' },
+    { kind: 'message', who: '/root', to: '/root', messageId: 'root-self' },
+    { kind: 'message', who: '/root/a', to: '/root/a', messageId: 'peer-self' },
+    { kind: 'message', who: '/root/missing', to: '/root/a', messageId: 'unknown-sender' },
+    { kind: 'message', who: '/root/a', to: '/root/missing', messageId: 'unknown-recipient' },
+    { kind: 'message', who: '/root/inherited', to: '/root/b', messageId: 'inherited-sender' },
+    { kind: 'message', who: '/root/b', to: '/root/inherited', messageId: 'inherited-recipient' },
+    { kind: 'message', who: '/root/a', messageId: 'missing-recipient' },
+    { kind: 'message', to: '/root/b', messageId: 'missing-sender' },
+    { kind: 'message', who: ['/root/a'], to: '/root/b', messageId: 'array-sender' },
+    { kind: 'message', who: '/root/a', to: ['/root/b'], messageId: 'array-recipient' },
+  ];
+  checkMetrics(summarize({ agents, events }), 2, 0, 0, 0, 0);
+  checkMetrics(summarize({ events: [
+    { kind: 'message', who: '/root/a', to: '/root/b', messageId: 'no-agents' },
+  ] }), 0, 0, 0, 0, 0);
+});
+
+test('pending combines root and peer traffic without exposing IDs or changing the input', () => {
+  const first = '/root/甲+统计[1]';
+  const second = '/root/乙/分析🚀';
+  const privateId = 'private-message-id-A7F9';
+  const body = 'private-pending-body-C314';
+  const title = 'private-pending-title-D525';
+  const identity = 'private-pending-identity-E636';
+  const run = {
+    agents: { '/root': {}, [first]: { name: identity }, [second]: {} },
+    sessions: { '/root': 2, [first]: 3, [second]: 1 },
+    events: [
+      { kind: 'message', who: '/root', to: first, messageId: privateId, body, title },
+      { kind: 'message', who: first, to: '/root', messageId: 'reply', ack: false },
+      { kind: 'message', who: first, to: second, messageId: 'peer-pending', ack: -1 },
+      { kind: 'message', who: second, to: first, messageId: 'peer-confirmed', ack: 0 },
+      { kind: 'message', who: '/root', to: second, messageId: 'root-confirmed', ack: 12.5 },
+      { kind: 'message', who: second, to: first, body },
+      { kind: 'message', who: first, to: first, messageId: 'self' },
+      { kind: 'ack', who: second, to: first, messageId: 'other-kind' },
+      null,
+    ],
+  };
+  const before = structuredClone(run);
+  const result = summarize(run);
+  checkMetrics(result, 2, 6, 6, 3, 3);
+  assert.deepEqual(run, before);
+  const serialized = JSON.stringify(result);
+  for (const key of Reflect.ownKeys(result)) {
+    assert.equal(typeof key, 'string');
+    assert.equal(typeof result[key], 'number', 'Every returned field must be numeric');
+    for (const secret of ['/root', first, second, privateId, body, title, identity]) {
+      assert.equal(key.includes(secret), false, 'Metric keys must not contain private data');
+      assert.equal(serialized.includes(secret), false, 'Serialized metrics must not contain private data');
+    }
+  }
 });
