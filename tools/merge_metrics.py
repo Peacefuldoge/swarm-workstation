@@ -35,6 +35,31 @@ def merge_metrics(texts: list[str]) -> dict[str, int]:
     return totals
 
 
+def _split_stdin_lines(raw: str) -> list[str]:
+    """Split only on standard newline boundaries (\r\n, \n, or \r)."""
+    lines: list[str] = []
+    start = 0
+    index = 0
+    length = len(raw)
+    while index < length:
+        char = raw[index]
+        if char == "\n":
+            lines.append(raw[start:index])
+            index += 1
+            start = index
+        elif char == "\r":
+            lines.append(raw[start:index])
+            index += 1
+            if index < length and raw[index] == "\n":
+                index += 1
+            start = index
+        else:
+            index += 1
+    if start < length:
+        lines.append(raw[start:])
+    return lines
+
+
 def main() -> int:
     """Read one JSON batch per stdin line and print the summed JSON."""
     try:
@@ -44,12 +69,18 @@ def main() -> int:
         return 1
 
     try:
-        merged = merge_metrics(raw.splitlines())
+        merged = merge_metrics(_split_stdin_lines(raw))
     except ValueError:
         print("INVALID")
         return 1
 
-    print(json.dumps(merged, separators=(",", ":")))
+    try:
+        output = json.dumps(merged, separators=(",", ":"))
+    except (TypeError, ValueError, OverflowError):
+        print("INVALID")
+        return 1
+
+    print(output)
     return 0
 
 
