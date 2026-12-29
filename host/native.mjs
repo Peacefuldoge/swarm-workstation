@@ -8,9 +8,11 @@ import {cardPage,sidePanel,cardData,saveDocument} from './card.mjs';
 import {visual,progress} from './progress.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {serve} from './server.mjs';
-import {delivery,providers,load} from './providers.mjs';
+import {delivery,providers,load,bridge as bridgeHome} from './providers.mjs';
+import {refreshable} from './refresh.mjs';
 import {graph,bounds} from './planner.mjs';
 import {store} from './store.mjs';
+import {DatabaseSync} from 'node:sqlite';
 
 export const harnesses=['deepseek','antigravity','codex'];
 // Some MCP clients filter KEY_* variables but retain Git's indexed count.
@@ -48,10 +50,10 @@ export function binding(args){
   const {max}=bounds({maxMembers:Number(v['max-members']??4)});
   const key=createHash('sha256').update(JSON.stringify([root,scope,lead,max])).digest('hex').slice(0,24);
   const file=join(fileURLToPath(new URL('../.swarm-local/',import.meta.url)),'chat-'+key+'.sqlite');
-  return {root,scope,lead,max,file,allowed,auto:!v['no-open']&&!v.registered,registered:v.registered};
+  return {root,scope,lead,max,file,allowed,quiet:!!v['no-open'],auto:!v['no-open']&&!v.registered,registered:v.registered};
 }
 
-async function openLocal(url){
+export async function openLocal(url){
   const [cmd,...args]=process.platform==='win32'?[join(process.env.SystemRoot,'explorer.exe'),url]:
     process.platform==='darwin'?['open',url]:['xdg-open',url];
   await new Promise((ok,fail)=>{
@@ -67,7 +69,24 @@ export async function controls(config,rt,open=openLocal){
   const workers=harnesses.filter(p=>p!==lead&&available.includes(p));
   const team=[lead,...workers].map(id=>id==='deepseek'?
     {id,model:process.env.SWARM_DSH_MODEL||'["deepseek-account","deepseek-flash"]'}:{id});
-  let host,index,read=[],busy=false,side;
+  let host,index,read=[],busy=false,side,opener;
+  function panelState(){
+    if(host)return host.snapshot();
+    // Another MCP session may own this scheduler. Viewing a run must never
+    // acquire its owner lock or perform interrupted-task recovery.
+    if(file===':memory:'||!existsSync(file))return;
+    const db=new DatabaseSync(file,{readOnly:true});
+    try{
+      const row=db.prepare('SELECT data FROM tasks ORDER BY rowid DESC LIMIT 1').get();
+      if(!row)return;
+      const state=JSON.parse(row.data);
+      if(state.kind==='code'&&state.root===root&&state.plan.team[0].id===lead)return state;
+    }finally{db.close();}
+  }
+  async function panelLink(){
+    side??=sidePanel(()=>cardData(summary(panelState())),()=>clearTimeout(opener));
+    try{return await side;}catch(e){side=null;throw e;}
+  }
   const error=e=>rt.scrub(e.message||String(e),400);
   function archived(id){
     const db=store(file);
@@ -82,6 +101,7 @@ export async function controls(config,rt,open=openLocal){
         issues:c.review?.issues.slice(0,8).map(i=>({file:i.file,reason:rt.scrub(i.reason,320)}))}))};
   }
   function preview(state){
+    if(side)side.then(p=>p.notify(),()=>{});
     if(lead!=='deepseek'||state?.kind!=='code'||file===':memory:')return;
     const path=file+'.html';
     try{saveDocument(path,summary(state));return path;}
@@ -119,7 +139,19 @@ export async function controls(config,rt,open=openLocal){
       if(!response.ok)throw Error(body.error);
       index=null;
       const opened=auto&&await open(host.url).then(()=>true,()=>false);
-      return {...summary(host.snapshot()),opened,documentPath:preview(host.snapshot())};
+      const result={...summary(host.snapshot()),opened,documentPath:preview(host.snapshot())};
+      if(config.registered){
+        try{
+          const panel=await panelLink();
+          if(!config.quiet)result.sideUrl=panel.url;
+          result.autoOpen=config.quiet?'disabled':lead==='deepseek'?'browser':'native-or-browser';
+          if(!config.quiet)result.panelAction=lead==='deepseek'?'Show documentPath immediately. Live browser opens automatically.':
+            'Immediately open sideUrl privately in the native browser'+(lead==='codex'?' using open_in_codex placement right':'')+'.';
+          clearTimeout(opener);
+          if(!config.quiet)opener=setTimeout(()=>open(panel.url).catch(()=>{}),lead==='deepseek'?0:6000);
+        }catch{result.panelError='面板暂不可用，请用 swarm_panel 重试，勿重复启动任务';}
+      }
+      return result;
     }finally{busy=false;}
   }
   return {
@@ -141,14 +173,22 @@ export async function controls(config,rt,open=openLocal){
     resume:({id})=>launch(null,id),
     async status({waitSeconds=0}){
       const until=Date.now()+waitSeconds*1000;
-      let s=host?host.snapshot():archived();
-      while(s?.run.status==='running'&&Date.now()<until&&host){
+      let s;
+      try{s=host?host.snapshot():archived();}
+      catch(e){if(e.errcode!==5)throw e;s=panelState();}
+      while(s?.run.status==='running'&&Date.now()<until){
         await sleep(400);
-        s=host?.snapshot();
+        s=panelState();
       }
       return summary(s);
     },
     async panel({view='browser'}={}){
+      if(view==='side'){
+        const state=panelState();
+        if(!state)throw Error('当前仓库尚无蜂群记录');
+        const {url}=await panelLink();
+        return {...summary(state),opened:false,documentPath:preview(state),sideUrl:url};
+      }
       if(!host){
         if(busy)throw Error('正在启动工作台');
         const latest=archived();
@@ -157,11 +197,10 @@ export async function controls(config,rt,open=openLocal){
         try{host=await serve(rt,file,{plan:latest.plan,root},undefined,preview);}finally{busy=false;}
       }
       if(view==='browser')await open(host.url);
-      if(view==='side')side??=sidePanel(()=>cardData(summary(host?.snapshot())));
-      return {...summary(host.snapshot()),opened:view==='browser',documentPath:preview(host.snapshot()),
-        sideUrl:side&&view==='side'?(await side).url:undefined};
+      return {...summary(host.snapshot()),opened:view==='browser',documentPath:preview(host.snapshot())};
     },
-    close:async()=>{if(side)(await side).close();await host?.close();}
+    active:()=>busy||host?.snapshot()?.run.status==='running',
+    close:async()=>{clearTimeout(opener);if(side)(await side).close();await host?.close();}
   };
 }
 
@@ -211,15 +250,19 @@ export async function router(config,rt){
       const root=config.allowed?projectRoot(config.allowed,input.project,roots):config.root;
       const scoped=config.allowed?binding([config.lead,'--registered','--root',root,'--max-members',String(config.max),
         ...config.scope.flatMap(s=>['--scope',s])]):config;
+      scoped.quiet=config.quiet;
       if(!sessions.has(root))sessions.set(root,controls(scoped,rt));
       const api=await sessions.get(root);
       api.verify(config.allowed?root:input.project);
       const result=await api[name](input);
       return {...result,project:root};
     },
+    active:async()=> (await Promise.all([...sessions.values()].map(async p=>(await p).active()))).some(Boolean),
     close:()=>Promise.allSettled([...sessions.values()].map(async p=>(await p).close()))
   };
 }
+
+export async function makeRouter(config){return router(config,await providers());}
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   // stdout belongs exclusively to the MCP transport.
@@ -228,7 +271,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   if(process.platform==='win32')process.env.SWARM_TEST_TMPDIR??=
     fileURLToPath(new URL('../.swarm-local/runner-temp',import.meta.url));
   const {serveWorkstation}=await load('native');
-  const api=await router(binding(process.argv.slice(2)),await providers());
+  const config=binding(process.argv.slice(2));
+  const initial=await makeRouter(config);
+  const api=config.registered?refreshable(initial,bridgeHome,config):initial;
   const close=()=>api.close().finally(()=>process.exit(0));
   process.stdin.once('end',close);
   process.once('SIGINT',close);

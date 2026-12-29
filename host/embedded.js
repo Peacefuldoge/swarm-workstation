@@ -23,7 +23,7 @@
       lastUpdate=Date.now();
       first.resolve();
     });
-    send('ui/initialize',{appInfo:{name:'workstation',version:'0.7.0'},appCapabilities:{},protocolVersion:'2026-01-26'},1);
+    send('ui/initialize',{appInfo:{name:'workstation',version:'0.8.0'},appCapabilities:{},protocolVersion:'2026-01-26'},1);
     new ResizeObserver(()=>send('ui/notifications/size-changed',{height:document.body.scrollHeight})).observe(document.body);
   }
   let previous='';

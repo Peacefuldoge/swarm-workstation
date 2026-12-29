@@ -44,17 +44,26 @@ export function saveDocument(file,summary){
   renameSync(temp,file);
 }
 
-export async function sidePanel(snapshot){
+export async function sidePanel(snapshot,onRead=()=>{}){
   const prefix='/'+randomBytes(18).toString('hex')+'/';
+  const peers=new Set();
   let address;
   const server=createServer((req,res)=>{
-    if(req.headers.host!==address||req.method!=='GET'||![prefix,prefix+'snapshot'].includes(req.url)){
+    if(req.headers.host!==address||req.method!=='GET'||![prefix,prefix+'snapshot',prefix+'events'].includes(req.url)){
       res.writeHead(404);res.end();return;
+    }
+    if(req.url===prefix+'events'){
+      res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
+      res.write(': connected\n\n');
+      peers.add(res);
+      res.on('close',()=>peers.delete(res));
+      return;
     }
     const json=req.url!==prefix;
     let body;
     try{body=json?JSON.stringify(snapshot()):sidePage;}
     catch{res.writeHead(503);res.end();return;}
+    if(json)onRead();
     res.writeHead(200,{'Content-Type':json?'application/json':'text/html;charset=utf-8',
       'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
       'Content-Security-Policy':"default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"});
@@ -62,5 +71,7 @@ export async function sidePanel(snapshot){
   });
   await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
   address='127.0.0.1:'+server.address().port;
-  return {url:'http://'+address+prefix,close(){server.close();server.closeAllConnections();}};
+  return {url:'http://'+address+prefix,
+    notify(){for(const res of peers)res.write('data: update\n\n');},
+    close(){for(const res of peers)res.end();server.close();server.closeAllConnections();}};
 }

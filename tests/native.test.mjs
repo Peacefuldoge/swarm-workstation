@@ -10,6 +10,62 @@ import {binding,controls,repairGitEnv,projectRoot,router} from '../host/native.m
 import {connection,desktopPatch,codexFlags} from '../host/chat.mjs';
 import {cardData,visual,progress} from '../host/progress.mjs';
 import {documentCard} from '../host/card.mjs';
+import {manage} from '../host/refresh.mjs';
+import {cp,appendFile} from 'node:fs/promises';
+import {bridge} from '../host/providers.mjs';
+
+test('registered stdio loads changed UI assets without dropping the MCP connection',{timeout:30000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'swarm-generation-'));
+  t.after(()=>rm(dir,{recursive:true,force:true,maxRetries:3}));
+  await cp('host',join(dir,'host'),{recursive:true});
+  await cp('native-swarm/assets/panel',join(dir,'native-swarm/assets/panel'),{recursive:true});
+  const child=spawn(process.execPath,[join(dir,'host/native.mjs'),'codex','--registered',
+    '--allow-dir',process.cwd(),'--scope','host/metrics.mjs'],{
+    windowsHide:true,env:{...process.env,SWARM_BRIDGE_HOME:bridge}});
+  t.after(()=>child.kill());
+  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
+  let n=0;
+  async function call(method,params){
+    child.stdin.write(JSON.stringify({id:++n,jsonrpc:'2.0',method,params})+'\n');
+    const reply=JSON.parse((await lines.next()).value);
+    assert.ok(reply.result&&!reply.result.isError,JSON.stringify(reply).slice(0,300));
+    return reply.result;
+  }
+  await call('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'test',version:'1'}});
+  child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
+  const read=async()=> (await call('resources/read',{uri:'ui://workstation/progress.html'})).contents[0].text;
+  assert.ok(!(await read()).includes('generation-marker'));
+  await appendFile(join(dir,'host/report.css'),'\n/* generation-marker */');
+  await call('tools/call',{name:'swarm_explore',arguments:{project:process.cwd()}});
+  assert.ok((await read()).includes('generation-marker'));
+});
+
+test('generation swap waits for idle, keeps the MCP transport and closes the old router once',async()=>{
+  let version=1,running=true;
+  const closed=[];
+  const make=n=>({active:()=>running,invoke:()=>n,close:()=>closed.push(n),cardPage:'page'+n});
+  const api=manage(make(1),()=>version,make);
+  version=2;
+  assert.equal(await api.invoke('explore'),1);
+  running=false;
+  assert.equal(await api.invoke('status'),1);
+  assert.deepEqual(await Promise.all([api.invoke('explore'),api.invoke('explore')]),[2,2]);
+  assert.equal(api.cardPage,'page2');
+  assert.deepEqual(closed,[1]);
+  await api.close();
+  assert.deepEqual(closed,[1,2]);
+});
+
+test('side panel picks up an update after the active scheduler finishes',async t=>{
+  let version=1,running=true;
+  const session=id=>({active:async()=>running,invoke:async()=>id,close:async()=>{}});
+  const api=manage(session(version),()=>version,async id=>session(id));
+  t.after(()=>api.close());
+  version++;
+  assert.equal(await api.invoke('panel',{view:'side'}),1);
+  running=false;
+  assert.equal(await api.invoke('panel',{view:'side'}),2);
+});
 
 test('native timeline keeps handoffs and review outcomes without publishing project data',()=>{
   const graph=[{id:'M1',provider:'codex',files:['private.py'],task:'private task',dependsOn:[]}];
@@ -84,7 +140,8 @@ test('registered MCP wire pins repository and scope and refuses a second root',{
   assert.ok((await call({project,root:tmpdir()})).isError);
 });
 
-test('goal alone starts a visualized code run without a plan file and survives reconnect',{timeout:90000},async t=>{
+for(const registered of [false,true])
+test((registered?'registered auto-panel: ':'')+'goal alone starts a visualized code run without a plan file and survives reconnect',{timeout:90000},async t=>{
   const parent=await realpath(await mkdtemp(join(tmpdir(),'native-swarm-')));
   t.after(()=>rm(parent,{recursive:true,force:true}));
   const root=join(parent,'repo');
@@ -96,7 +153,7 @@ test('goal alone starts a visualized code run without a plan file and survives r
   git('add','readme.txt');
   git('-c','commit.gpgSign=false','commit','-qm','base');
   const base=git('rev-parse','HEAD');
-  const config={...binding(['antigravity','--root',root,'--max-members','1']),file:join(parent,'test.sqlite')};
+  const config={...binding(['antigravity','--root',root,'--max-members','1',...(registered?['--registered']:[])]),file:join(parent,'test.sqlite')};
   const calls=[];
   const rt={list:['antigravity','codex'].map(id=>({id})),scrub:String,validate(){},
     probe:async()=>({model:'test'}),open:()=>({close(){},async ask(prompt){
@@ -114,14 +171,48 @@ test('goal alone starts a visualized code run without a plan file and survives r
     await assert.rejects(api.start({goal:'test',maxMembers:2}),/上限/);
     const current=await api.start({goal:'test'});
     assert.equal(current.status,'running');
-    assert.ok(!JSON.stringify(current).includes('127.0.0.1'));
-    assert.equal(calls.length,1);
+    if(registered){
+      assert.match(current.panelAction,/native browser/);
+      assert.equal(calls.length,0);
+      const events=await fetch(current.sideUrl+'events',{signal:AbortSignal.timeout(20000)});
+      const reader=events.body.getReader();
+      const first=await (await fetch(current.sideUrl+'snapshot')).json();
+      assert.equal(first.run.id,current.id);
+      assert.equal(first.status,'running');
+      let stream='';
+      while(!stream.includes('data: update')){
+        const chunk=await reader.read();
+        if(chunk.done)break;
+        stream+=new TextDecoder().decode(chunk.value);
+      }
+      assert.match(stream,/data: update/);
+      await reader.cancel();
+    }else{
+      assert.ok(!JSON.stringify(current).includes('127.0.0.1'));
+      assert.equal(calls.length,1);
+    }
     await assert.rejects(api.start({goal:'more'}),/运行/);
     const done=await api.status({waitSeconds:24});
     assert.equal(done.status,'done',done.result);
-    const ui=await (await fetch(calls[0]+'status')).json();
-    assert.equal(ui.id,done.id);
-    assert.deepEqual(ui.graph,done.graph);
+    if(registered){
+      assert.equal(calls.length,0);
+      assert.equal((await (await fetch(current.sideUrl+'snapshot')).json()).status,'done');
+    }else{
+      const ui=await (await fetch(calls[0]+'status')).json();
+      assert.equal(ui.id,done.id);
+      assert.deepEqual(ui.graph,done.graph);
+    }
+    // A second registered session may inspect the run while the first owns it.
+    const viewer=await controls(config,rt,()=>assert.fail('unexpected external window'));
+    try{
+      const panel=await viewer.panel({view:'side'});
+      assert.equal(panel.id,done.id);
+      assert.equal((await viewer.status({})).id,done.id);
+      const html=await (await fetch(panel.sideUrl)).text();
+      assert.deepEqual([...html.matchAll(/<button [^>]*data-tab="(\w+)"/g)].map(m=>m[1]),
+        ['map','messages','flow','delivery']);
+      assert.equal((await (await fetch(panel.sideUrl+'snapshot')).json()).status,'done');
+    }finally{await viewer.close();}
     const {sideUrl}=await api.panel({view:'side'});
     const snap=await (await fetch(sideUrl+'snapshot')).json();
     assert.equal(snap.status,'done');

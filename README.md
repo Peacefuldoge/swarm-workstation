@@ -1,6 +1,6 @@
 # Swarm Workstation · 蜂群工作台
 
-## v0.7.0 原生工作台与交付回放
+## v0.8.0 启动蜂群时自动打开实时工作台
 
 从 DeepSeek Harness、Antigravity 或 Codex 对话中发起开发。主控探索当前仓库、决定 1–8 名成员及文件分工。Workstation 调度独立工作树，执行测试、审查和返工，最后合入本地专用分支。可在授权目录中的不同仓库间切换，无需逐个注册。
 
@@ -32,8 +32,8 @@ git config --get user.email
 $projects = Join-Path $HOME 'Work'
 New-Item -ItemType Directory -Force $projects | Out-Null
 Set-Location $projects
-git clone --branch release/v0.7.0 https://github.com/Peacefuldoge/swarm-bridge.git
-git clone --branch release/v0.7.0 https://github.com/Peacefuldoge/swarm-workstation.git
+git clone --branch release/v0.8.0 https://github.com/Peacefuldoge/swarm-bridge.git
+git clone --branch release/v0.8.0 https://github.com/Peacefuldoge/swarm-workstation.git
 Set-Location swarm-bridge
 npm.cmd ci --omit=dev --ignore-scripts
 Set-Location ../swarm-workstation
@@ -57,26 +57,30 @@ node host/chat.mjs codex --register --allow-dir "$projects"
 
 ### 第一次开发与原生进度
 
-> 用 Workstation 启动蜂群。探索当前项目，为统计校验器增加 JSON 批量检查功能。最多两名成员，分别负责实现和测试。打开内嵌进度面板，持续跟踪测试、审查和返工，合并到专用分支后报告提交号。
+> 用 Workstation 启动蜂群。探索当前项目，为统计校验器增加 JSON 批量检查功能。最多两名成员，分别负责实现和测试。持续跟踪测试、审查和返工，合并到专用分支后报告提交号。
 
 按界面提示检查本次工具权限。无需手写 task.json 或提前启动网页服务。真实调用消耗模型额度，授权范围内的代码会发给相应厂商，生成的测试会在本机运行，请使用隔离环境。仅把通过审查的提交快进合入 `swarm/…`，不会自行更新原分支或推送。
 
 | 入口 | 如何看进度 |
 | --- | --- |
-| Codex | 请主控用 swarm_panel 的 side 视图，在当前对话右侧打开只读工作台。 |
-| Antigravity | 请主控用 side 视图在内置浏览器打开，按提示允许访问本机只读页。 |
-| DeepSeek Harness | 点击主控返回的工作台 HTML 文件链接，在右侧文档预览查看。文件随进度更新，可手动重新加载。 |
+| Codex | 主控收到右侧打开指令。若原生页面未及时连接，系统浏览器自动打开。 |
+| Antigravity | 主控收到内置浏览器打开指令，首次访问可能要求确认本机地址。系统浏览器提供后备显示。 |
+| DeepSeek Harness | 自动打开系统浏览器实时页。首次使用原生文档侧栏可点击主控返回的 HTML 链接，文件会随任务更新。 |
 | 完整操作界面 | 对话中要求 swarm_panel 使用 browser 模式，在系统浏览器查看完整工作台、暂停或继续。 |
 
 在 Codex、Antigravity 侧栏或支持 MCP Apps 的客户端中，点击协作图节点查看模型和成员职责，点击连线筛选双方的交接记录。“工作流”可回放事件，“交付”显示最新依赖、提交、测试和审查。DeepSeek 文档将这些信息展开为静态图表。内嵌视图只展示调度摘要，查看任务正文和管理历史批次请用完整操作界面。
 
 **测试依赖**按工程安装。Node 使用内置测试。Python 示例需 Python 3.10+ 和 unittest。Rust 需 Cargo、Rust 编译器、系统链接器及本地已缓存的依赖。可用 `SWARM_PYTHON`、`SWARM_CARGO` 指定程序。客户端找不到时检查 `SWARM_AGY`、`SWARM_CODEX` 或 `SWARM_DSH_BIN`，让桌面程序继承设置后再启动。若 Antigravity 未发现工具，检查「插件 → 已安装 → MCP 服务器」中 workstation 是否就绪并启用了五个工具，再开新对话。
 
-[原生连接、模型、卸载与恢复](host/README.md#原生对话) · [本版桌面实测记录](docs/validation-v0.7.md) · [上一版桌面验收](docs/validation-v0.6.md)
+注册模式的启动和续作都会创建只读页面，无需另行调用 swarm_panel。浏览器通过服务器推送接收变化，并定期检查新状态。Codex 和 Antigravity 等待 6 秒，若没有收到侧栏的首次状态请求就尝试打开系统浏览器。原生请求排队或等待授权时可能出现两个页面，两个页面跟踪同一任务。可用 `--no-open` 注册以关闭自动打开。
+
+[原生连接、模型、卸载与恢复](host/README.md#原生对话) · [本版桌面实测记录](docs/validation-v0.8.md) · [上一版桌面验收](docs/validation-v0.7.md)
 
 ### 升级后仍显示旧的摘要卡
 
-两个仓库都切到 `release/v0.7.0`，按安装步骤更新 Bridge 依赖。v0.6 的注册路径没有变化时无需重新注册。等运行中的任务结束，保存工作后重启客户端，再请求「用 workstation 打开当前项目的新版工作台」。仅刷新旧地址仍可能使用旧版 MCP 进程。
+两个仓库都切到 `release/v0.8.0`，按安装步骤更新 Bridge 依赖。v0.6 以来的注册路径没有变化时无需重新注册。首次从旧版升级，请在任务结束后重启 workstation MCP 服务或客户端。若旧对话报 Transport closed，请新开项目对话。请勿批量终止 Node 进程。
+
+本版起，注册进程在项目探索、续作或打开侧栏时检查本地实现文件。若工作台仍在执行任务，等批次结束后在下次上述操作时切换。MCP 协议本身、依赖或注册选项发生变化时仍需重启连接。旧地址可能失效，请在对话中重新请求工作台。
 
 如需保留当前进程，在 Workstation 根目录运行对应的一条命令。把项目路径换成实际 Git 根目录。使用过自定义 `--scope` 或 `--max-members` 的用户需传入与注册时相同的选项。
 
@@ -88,7 +92,17 @@ node host/preview.mjs deepseek --root D:\Projects\MyRepo
 
 前两条会打印临时只读地址，在客户端内置浏览器打开即可跟踪该项目最近的代码批次，按 Ctrl+C 停止。最后一条重新生成本地 HTML 快照，在 DeepSeek 文档预览中重新读取。以上命令只读任务库，不调用模型，不重跑开发。请勿分享本机地址或快照。
 
-### 新版验收交付的统计函数
+不能立即重启旧客户端时，可在上述命令末尾加 `--watch` 并保持终端运行。它会跟踪单个项目和主控，发现运行中的新批次时打开浏览器。只在迁移期间使用，恢复新版连接后按 Ctrl+C 停止，避免重复打开。
+
+### 本版新增的统计函数
+
+各函数位于同名的 `tools/metrics_*.py` 模块，参数为统计 JSON 字符串。无效输入抛出 ValueError。
+
+- `metrics_jsonl` 输出键名排序的紧凑 JSON 行，`metrics_compact` 返回固定顺序的五整数元组。
+- `metrics_sessions` 计算人均会话数，`metrics_density` 计算每个会话的平均消息数。分母为零时返回 0.0。
+- `metrics_pending` 判断是否有待处理消息，`metrics_html` 导出带表头的 HTML 统计表。
+
+### v0.7 的统计函数
 
 从仓库根目录导入下列函数，传入单个有效的统计 JSON 字符串。校验失败时均抛出 ValueError。
 

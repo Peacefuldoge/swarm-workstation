@@ -376,7 +376,8 @@
     choose(run,change);
   }
   let pendingPush=false;
-  if(federated&&!location.search)new EventSource('../events').onmessage=()=>{
+  if((federated&&!location.search)||(embedded&&!document.documentElement.hasAttribute('data-mcp')))
+    new EventSource(embedded?'events':'../events').onmessage=()=>{
     if(loading)pendingPush=true;
     else pull();
   };
