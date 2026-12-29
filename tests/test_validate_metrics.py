@@ -139,8 +139,9 @@ class ValidateMetricsTests(unittest.TestCase):
 
     def test_exponents_and_nonstandard_numeric_constants(self):
         valid = json.dumps(VALID_METRICS)
-        for token in ('1e0', '0E+2', '1e999', 'NaN', 'Infinity', '-Infinity'):
-            with self.subTest(token=[hidden]                text = valid.replace('"members": 3', '"members": ' + token)
+        for literal in ('1e0', '0E+2', '1e999', 'NaN', 'Infinity', '-Infinity'):
+            with self.subTest(literal=literal):
+                text = valid.replace('"members": 3', '"members": ' + literal)
                 self.assert_validation(text, False)
 
 
