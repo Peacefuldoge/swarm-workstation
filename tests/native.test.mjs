@@ -6,7 +6,7 @@ import {mkdtemp,realpath,rm,writeFile,mkdir,symlink} from 'node:fs/promises';
 import {pathToFileURL} from 'node:url';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {binding,controls,repairGitEnv,projectRoot,router} from '../host/native.mjs';
+import {binding,controls,panelAction,repairGitEnv,projectRoot,router} from '../host/native.mjs';
 import {connection,desktopPatch,codexFlags} from '../host/chat.mjs';
 import {cardData,visual,progress} from '../host/progress.mjs';
 import {documentCard} from '../host/card.mjs';
@@ -128,6 +128,10 @@ test('registered MCP wire pins repository and scope and refuses a second root',{
   const {tools}=await request('tools/list',{});
   assert.equal(tools.length,5);
   const uri=tools.find(t=>t.name==='swarm_panel')._meta.ui.resourceUri;
+  for(const name of ['swarm_start','swarm_resume']){
+    assert.equal(tools.find(t=>t.name===name)._meta?.ui,undefined);
+  }
+  assert.deepEqual(tools.find(t=>t.name==='swarm_panel').inputSchema.properties.view.enum,['inline','side']);
   const {contents}=await request('resources/read',{uri});
   assert.equal(contents[0].mimeType,'text/html;profile=mcp-app');
   assert.match(contents[0].text,/ui\/initialize/);
@@ -154,7 +158,6 @@ test((registered?'registered auto-panel: ':'')+'goal alone starts a visualized c
   git('-c','commit.gpgSign=false','commit','-qm','base');
   const base=git('rev-parse','HEAD');
   const config={...binding(['antigravity','--root',root,'--max-members','1',...(registered?['--registered']:[])]),file:join(parent,'test.sqlite')};
-  const calls=[];
   const rt={list:['antigravity','codex'].map(id=>({id})),scrub:String,validate(){},
     probe:async()=>({model:'test'}),open:()=>({close(){},async ask(prompt){
       const input=JSON.parse(prompt.split('\n').at(-1));
@@ -164,16 +167,18 @@ test((registered?'registered auto-panel: ':'')+'goal alone starts a visualized c
       assert.equal(input.sources['readme.txt'],'visible');
       return JSON.stringify({jobs:[{id:'M1',provider:'codex',task:'test',dependsOn:[],files:['unit.test.mjs']}],tests:['unit.test.mjs']});
     }})};
-  const api=await controls(config,rt,async url=>calls.push(url));
+  const api=await controls(config,rt);
   try{
     await assert.rejects(api.start({goal:'test'}),/explore/);
     await api.explore({});
     await assert.rejects(api.start({goal:'test',maxMembers:2}),/上限/);
     const current=await api.start({goal:'test'});
     assert.equal(current.status,'running');
-    if(registered){
-      assert.match(current.panelAction,/native browser/);
-      assert.equal(calls.length,0);
+    assert.equal(current.autoOpen,'native');
+    assert.equal(current.documentPath,undefined);
+    assert.match(current.panelAction,/native browser/);
+    await assert.rejects(api.panel({view:'browser'}),/仅支持原生/);
+    {
       const events=await fetch(current.sideUrl+'events',{signal:AbortSignal.timeout(20000)});
       const reader=events.body.getReader();
       const first=await (await fetch(current.sideUrl+'snapshot')).json();
@@ -187,23 +192,13 @@ test((registered?'registered auto-panel: ':'')+'goal alone starts a visualized c
       }
       assert.match(stream,/data: update/);
       await reader.cancel();
-    }else{
-      assert.ok(!JSON.stringify(current).includes('127.0.0.1'));
-      assert.equal(calls.length,1);
     }
     await assert.rejects(api.start({goal:'more'}),/运行/);
     const done=await api.status({waitSeconds:24});
     assert.equal(done.status,'done',done.result);
-    if(registered){
-      assert.equal(calls.length,0);
-      assert.equal((await (await fetch(current.sideUrl+'snapshot')).json()).status,'done');
-    }else{
-      const ui=await (await fetch(calls[0]+'status')).json();
-      assert.equal(ui.id,done.id);
-      assert.deepEqual(ui.graph,done.graph);
-    }
-    // A second registered session may inspect the run while the first owns it.
-    const viewer=await controls(config,rt,()=>assert.fail('unexpected external window'));
+    assert.equal((await (await fetch(current.sideUrl+'snapshot')).json()).status,'done');
+    // A new session can start a run while the old one is still displaying its result.
+    const viewer=await controls({...config,quiet:true},rt);
     try{
       const panel=await viewer.panel({view:'side'});
       assert.equal(panel.id,done.id);
@@ -212,6 +207,14 @@ test((registered?'registered auto-panel: ':'')+'goal alone starts a visualized c
       assert.deepEqual([...html.matchAll(/<button [^>]*data-tab="(\w+)"/g)].map(m=>m[1]),
         ['map','messages','flow','delivery']);
       assert.equal((await (await fetch(panel.sideUrl+'snapshot')).json()).status,'done');
+      await viewer.explore({});
+      const next=await viewer.start({goal:'second'});
+      assert.equal(next.autoOpen,'disabled');
+      assert.equal(next.sideUrl,undefined);
+      assert.notEqual(next.id,current.id);
+      assert.equal((await api.status({})).id,current.id);
+      assert.equal((await (await fetch(current.sideUrl+'snapshot')).json()).run.id,current.id);
+      assert.equal((await viewer.status({waitSeconds:24})).status,'done');
     }finally{await viewer.close();}
     const {sideUrl}=await api.panel({view:'side'});
     const snap=await (await fetch(sideUrl+'snapshot')).json();
@@ -223,7 +226,7 @@ test((registered?'registered auto-panel: ':'')+'goal alone starts a visualized c
     assert.equal(git('rev-parse','HEAD'),base);
     await api.close();
     const again=await controls(config,rt);
-    assert.equal((await again.status({})).id,done.id);
+    assert.notEqual((await again.status({})).id,done.id);
     await assert.rejects(again.resume({id:done.id}),/可续作/);
   }finally{await api.close();}
 });
@@ -280,4 +283,11 @@ test('one registration switches conversation roots and rejects ambiguous and esc
   if(process.platform==='win32'){
     assert.equal(projectRoot([dev],a[0].toLowerCase()+a.slice(1)),a);
   }
+});
+
+test('native opening uses the harness only',()=>{
+  assert.match(panelAction('deepseek'),/sidebar plugin/);
+  assert.match(panelAction('codex'),/placement right/);
+  assert.match(panelAction('antigravity'),/built-in browser/);
+  assert.ok(!connection(binding(['deepseek','--registered'])).args.includes('--no-open'));
 });

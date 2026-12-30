@@ -77,7 +77,9 @@
   function allSteps(){
     const run=state.run;
     const steps=run.events.slice();
-    if(run.end)steps.push({t:Math.max(run.end,steps.at(-1).t),kind:'end',who:ROOT,to:'',text:''});
+    // The workstation already persists the coordinator's terminal event.
+    // Only the standalone transcript reader needs a synthetic end marker.
+    if(run.end&&!embedded)steps.push({t:Math.max(run.end,steps.at(-1).t),kind:'end',who:ROOT,to:'',text:''});
     return steps;
   }
   function snapshot(){
@@ -90,10 +92,10 @@
       else if(['done','failed','stop'].includes(e.kind))status[e.who]=e.kind;
       else if(e.kind==='progress'&&e.text.startsWith('【阻塞】'))status[e.who]='blocked';
       else if(e.kind==='progress'&&e.text.startsWith('【恢复】'))status[e.who]='running';
-      else if(e.kind==='end'){
-        status[ROOT]=run.status;
-        for(const k of Object.keys(status))if(k!==ROOT&&['running','blocked'].includes(status[k]))status[k]='unknown';
-      }
+    }
+    if(run.end&&idx===last){
+      status[ROOT]=run.status;
+      for(const k of Object.keys(status))if(k!==ROOT&&['running','blocked'].includes(status[k]))status[k]='unknown';
     }
     const phase=run.stages.filter(s=>s.t<=moment).at(-1);
     const messages=events.filter(e=>e.kind==='message');
@@ -126,6 +128,7 @@
     $('footnote').textContent=stopped?'本地快照 · 视窗服务已停止':net==='error'?'上次连接的记录 · 暂未同步':
       !atEnd?'回放期间固定在所选事件，点“最新”返回当前批次末尾。':
       state.data.waiting&&run.end?'本轮尚无新子任务，当前显示历史协作。':
+      run.end&&embedded?'本批次已结束 · 可回放事件和查看交付结果':
       run.end?'本批次已结束 · '+(state.follow?'新协作开始后自动切换':'手动选择批次'):'每 2 秒检查本机记录 · 可见性受事件落盘时间影响';
   }
 
@@ -318,6 +321,7 @@
     if(state.tab==='map'){draw();inspector()}
     if(state.tab==='messages')messages();
     if(state.tab==='flow')workflow();
+    if(embedded)embedded.afterRender(state.run,snap.atEnd);
   }
   function resetMessages(){
     state.q='';state.who='';state.pair=null;state.route='all';state.msgLimit=24;
@@ -376,11 +380,16 @@
     choose(run,change);
   }
   let pendingPush=false;
-  if((federated&&!location.search)||(embedded&&!document.documentElement.hasAttribute('data-mcp')))
-    new EventSource(embedded?'events':'../events').onmessage=()=>{
-    if(loading)pendingPush=true;
-    else pull();
-  };
+  const side=embedded&&!document.documentElement.hasAttribute('data-mcp');
+  if((federated&&!location.search)||side){
+    try{
+      const events=new EventSource(side?'events':'../events');
+      const sync=()=>{if(loading)pendingPush=true;else pull();};
+      events.onmessage=sync;
+      // Catch changes made while the stream was disconnected.
+      events.onopen=()=>{if(lastReceived)sync();};
+    }catch{/* Embedded webviews without EventSource still poll snapshots. */}
+  }
   async function pull(manual=false){
     if(loading||stopped)return;
     loading=true;
@@ -505,5 +514,5 @@
   document.addEventListener('visibilitychange',()=>{if(document.hidden){stopPlaying();if(snap)frame()}else pull()});
   showNet('pending');
   pull();
-  heartbeat=setInterval(()=>{if(!document.hidden||Date.now()-lastReceived>45000)pull()},2000);
+  heartbeat=setInterval(()=>{if(!document.hidden||(side&&state.run?.status==='running')||Date.now()-lastReceived>45000)pull()},2000);
 })();

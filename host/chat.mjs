@@ -10,10 +10,10 @@ import {binding} from './native.mjs';
 import {providers,load} from './providers.mjs';
 
 export function connection(config){
-  const {lead,root,scope,max,auto,allowed}=config;
+  const {lead,root,scope,max,quiet,allowed}=config;
   const location=allowed?allowed.flatMap(path=>['--allow-dir',path]):['--root',root];
   const args=[fileURLToPath(new URL('./native.mjs',import.meta.url)),lead,...location,
-    '--max-members',String(max),...scope.flatMap(f=>['--scope',f]),...(!auto?['--no-open']:[])];
+    '--max-members',String(max),...scope.flatMap(f=>['--scope',f]),...(quiet?['--no-open']:[])];
   return {command:realpathSync(process.execPath),args};
 }
 export function codexFlags({command,args}){
@@ -43,17 +43,28 @@ export function desktopPatch(text,conn){
   const entry=JSON.stringify(deepseekPatch(conn)[1]);
   return text.trimEnd()+'\n'+start+'\n- '+entry+'\n'+end+'\n';
 }
-async function registerDesktop(conn){
-  const path=join(process.env.DSH_HOME||join(homedir(),'.dsh'),'profiles','desktop','cordis.patch.yml');
+async function registerDesktop(conn,install){
+  const profile=join(process.env.DSH_HOME||join(homedir(),'.dsh'),'profiles','desktop');
+  const path=join(profile,'cordis.patch.yml');
   if(!(await lstat(path)).isFile())throw Error('请先初始化桌面版配置');
   const original=await readFile(path,'utf8'),updated=desktopPatch(original,conn);
+  if(install){
+    const plugin=fileURLToPath(new URL('./dsh-workstation',import.meta.url));
+    const manifest=JSON.parse(await readFile(join(profile,'package.json'),'utf8'));
+    let linked=false;
+    try{
+      linked=manifest.dsh?.profile?.bundles?.includes('dsh-workstation')&&
+        realpathSync.native(join(profile,'node_modules','dsh-workstation'))===realpathSync.native(plugin);
+    }catch(e){if(e.code!=='ENOENT')throw e;}
+    if(!linked)await install(plugin);
+  }
   if(original===updated)return;
   const temp=path+'.'+randomUUID();
   await writeFile(temp+'.bak',original,{flag:'wx',mode:0o600});
   await writeFile(temp,updated,{flag:'wx',mode:0o600});
   if(await readFile(path,'utf8')!==original)throw Error('配置已变化，未覆盖');
   await rename(temp,path);
-  console.log('已更新桌面版工作台绑定，请重启 DeepSeek Harness。原配置备份在 '+temp+'.bak');
+  console.log('已更新桌面版工作台绑定，原配置备份在 '+temp+'.bak');
 }
 async function launch(args){
   const print=args.includes('--config'),register=args.includes('--register');
@@ -82,13 +93,18 @@ async function launch(args){
     if(!register)return run([]);
     return run(['mcp','add','workstation','--',conn.command,...conn.args]);
   }
-  if(register)return registerDesktop(conn);
+  const dshEnv=client.electronNode?{...process.env,ELECTRON_RUN_AS_NODE:'1'}:process.env;
+  if(register){
+    await registerDesktop(conn,config.quiet?null:plugin=>
+      run([...client.args.slice(0,-1),'plugin','--profile','desktop','add','link:'+plugin],dshEnv));
+    console.log('请完全退出并重新打开 DeepSeek Harness 以加载桌面插件。');
+    return;
+  }
   const dir=await mkdtemp(join(tmpdir(),'swarm-dsh-'));
   try{
     const path=join(dir,'session.yml');
     await writeFile(path,JSON.stringify(deepseekPatch(conn)),{mode:0o600});
-    await run([...client.args.slice(0,-1),'web','--patch',path],
-      client.electronNode?{...process.env,ELECTRON_RUN_AS_NODE:'1'}:process.env);
+    await run([...client.args.slice(0,-1),'web','--patch',path],dshEnv);
   }finally{await rm(dir,{recursive:true,force:true});}
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)

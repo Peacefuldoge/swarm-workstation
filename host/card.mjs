@@ -21,7 +21,7 @@ function embedded(inline){
     .replace('<script src="panel.js" defer></script>','')
     .replace(/<section id="about"[^>]*>[\s\S]*?<\/section>/,
       '<section id="about" hidden class="info"><strong>本机只读工作台</strong> · <span id="checked"></span>'+
-      '<p>显示当前批次的协作与交付摘要。如需查看正文、历史批次或暂停与续作，请在对话中说「在浏览器打开完整工作台」。</p>'+
+      '<p>仅显示当前批次的协作和交付摘要。请在原生对话中查询任务状态或继续已暂停的任务。</p>'+
       '<button id="closeAbout">收起</button><button hidden id="shutdown"></button></section>')
     .replace('</nav>','<button type="button" data-tab="delivery" aria-pressed="false"><span data-icon="verify"></span>交付</button></nav>')
     .replace('<div id="mapView"', '<section id="deliveryView" hidden></section><div id="mapView"')
@@ -44,13 +44,28 @@ export function saveDocument(file,summary){
   renameSync(temp,file);
 }
 
-export async function sidePanel(snapshot,onRead=()=>{}){
+export async function sidePanel(snapshot){
   const prefix='/'+randomBytes(18).toString('hex')+'/';
   const peers=new Set();
-  let address;
+  const frames=new Map();
+  let address,rendered=null;
   const server=createServer((req,res)=>{
-    if(req.headers.host!==address||req.method!=='GET'||![prefix,prefix+'snapshot',prefix+'events'].includes(req.url)){
+    if(req.headers.host!==address||req.method!=='GET'||![prefix,prefix+'snapshot',prefix+'events',prefix+'rendered'].includes(req.url)){
       res.writeHead(404);res.end();return;
+    }
+    // One-time receipt for a *served* view. No client-provided status, URLs,
+    // commands or task data are accepted. Keep this local to the panel process.
+    if(req.url===prefix+'rendered'){
+      const key=req.headers['x-swarm-frame'],frame=frames.get(key);
+      const at=Date.now();
+      if(!frame||at-frame.sent>10000){frames.delete(key);res.writeHead(404);res.end();return;}
+      rendered={...frame.view,at};
+      // A delayed receipt from another view must not rewind the last render.
+      for(const token of frames.keys()){
+        frames.delete(token);
+        if(token===key)break;
+      }
+      res.writeHead(204,{'Cache-Control':'no-store'});res.end();return;
     }
     if(req.url===prefix+'events'){
       res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store'});
@@ -60,10 +75,19 @@ export async function sidePanel(snapshot,onRead=()=>{}){
       return;
     }
     const json=req.url!==prefix;
-    let body;
-    try{body=json?JSON.stringify(snapshot()):sidePage;}
+    let body,card;
+    try{
+      if(json)card=snapshot();
+      body=json?JSON.stringify(card):sidePage;
+    }
     catch{res.writeHead(503);res.end();return;}
-    if(json)onRead();
+    if(card?.run?.events?.length){
+      const key=randomBytes(16).toString('hex');
+      if(frames.size>=64)frames.delete(frames.keys().next().value);
+      frames.set(key,{sent:Date.now(),view:{runId:card.run.id,phase:card.phase,
+        status:card.status,events:card.run.events.length}});
+      res.setHeader('X-Swarm-Frame',key);
+    }
     res.writeHead(200,{'Content-Type':json?'application/json':'text/html;charset=utf-8',
       'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
       'Content-Security-Policy':"default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"});
@@ -72,6 +96,7 @@ export async function sidePanel(snapshot,onRead=()=>{}){
   await new Promise((ok,fail)=>server.once('error',fail).listen(0,'127.0.0.1',ok));
   address='127.0.0.1:'+server.address().port;
   return {url:'http://'+address+prefix,
+    rendered:()=>rendered&&{...rendered},
     notify(){for(const res of peers)res.write('data: update\n\n');},
     close(){for(const res of peers)res.end();server.close();server.closeAllConnections();}};
 }

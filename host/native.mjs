@@ -1,10 +1,9 @@
 import {parseArgs} from 'node:util';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createHash} from 'node:crypto';
-import {spawn} from 'node:child_process';
 import {isAbsolute,join,dirname,relative,sep} from 'node:path';
 import {realpathSync,statSync,existsSync} from 'node:fs';
-import {cardPage,sidePanel,cardData,saveDocument} from './card.mjs';
+import {cardPage,sidePanel,cardData} from './card.mjs';
 import {visual,progress} from './progress.mjs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {serve} from './server.mjs';
@@ -50,42 +49,60 @@ export function binding(args){
   const {max}=bounds({maxMembers:Number(v['max-members']??4)});
   const key=createHash('sha256').update(JSON.stringify([root,scope,lead,max])).digest('hex').slice(0,24);
   const file=join(fileURLToPath(new URL('../.swarm-local/',import.meta.url)),'chat-'+key+'.sqlite');
-  return {root,scope,lead,max,file,allowed,quiet:!!v['no-open'],auto:!v['no-open']&&!v.registered,registered:v.registered};
+  return {root,scope,lead,max,file,allowed,quiet:!!v['no-open'],registered:v.registered};
 }
 
-export async function openLocal(url){
-  const [cmd,...args]=process.platform==='win32'?[join(process.env.SystemRoot,'explorer.exe'),url]:
-    process.platform==='darwin'?['open',url]:['xdg-open',url];
-  await new Promise((ok,fail)=>{
-    const child=spawn(cmd,args,{shell:false,windowsHide:true,stdio:'ignore'});
-    child.on('error',fail).once('spawn',()=>{child.unref();ok();});
-  });
+export function panelAction(lead){
+  const open={
+    codex:'Immediately open sideUrl in this conversation’s native browser using open_in_codex (target browser, placement right). A queued reply is not a loaded panel. Check the in-app browser in THIS thread via cua_repl. If absent, create a visible tab with cua.createBrowserTab("iab",sideUrl,{visible:true}). Verify 蜂群工作台 and 已连接 during work and 交付 when finished. Keep the tab visible.',
+    antigravity:'Immediately open sideUrl in this conversation’s Antigravity native browser panel using your built-in browser tool. Keep it open during work and confirm the dashboard loads.',
+    deepseek:'The Workstation sidebar plugin opens sideUrl automatically in this DeepSeek conversation. Leave the built-in tab open. No browser action is required.'
+  };
+  return open[lead]+' Never launch a system browser, use shell commands or publish the URL. Poll swarm_status until finished. Report missing native support honestly.';
 }
 
-export async function controls(config,rt,open=openLocal){
-  const {root,lead,file,scope,max,auto}=config;
+export async function controls(config,rt){
+  const {root,lead,file,scope,max}=config;
   const bridge=await delivery();
   const available=rt.list.map(p=>p.id);
   const workers=harnesses.filter(p=>p!==lead&&available.includes(p));
   const team=[lead,...workers].map(id=>id==='deepseek'?
     {id,model:process.env.SWARM_DSH_MODEL||'["deepseek-account","deepseek-flash"]'}:{id});
-  let host,index,read=[],busy=false,side,opener;
-  function panelState(){
-    if(host)return host.snapshot();
+  let host,index,read=[],busy=false,ownId,closing;
+  const panels=new Map();
+  function panelState(id=ownId){
+    const active=host?.snapshot();
+    if(active&&(!id||id===active.run.id))return active;
     // Another MCP session may own this scheduler. Viewing a run must never
     // acquire its owner lock or perform interrupted-task recovery.
     if(file===':memory:'||!existsSync(file))return;
     const db=new DatabaseSync(file,{readOnly:true});
     try{
-      const row=db.prepare('SELECT data FROM tasks ORDER BY rowid DESC LIMIT 1').get();
+      const row=id?db.prepare('SELECT data FROM tasks WHERE id=?').get(id):
+        db.prepare('SELECT data FROM tasks ORDER BY rowid DESC LIMIT 1').get();
       if(!row)return;
       const state=JSON.parse(row.data);
       if(state.kind==='code'&&state.root===root&&state.plan.team[0].id===lead)return state;
     }finally{db.close();}
   }
-  async function panelLink(){
-    side??=sidePanel(()=>cardData(summary(panelState())),()=>clearTimeout(opener));
-    try{return await side;}catch(e){side=null;throw e;}
+  async function show(result){
+    const {id}=result;
+    try{
+      // A second conversation must not retarget an already open webview.
+      if(!panels.has(id)){
+        if(panels.size>=8){
+          const oldest=panels.keys().next().value;
+          panels.get(oldest).then(p=>p.close(),()=>{});
+          panels.delete(oldest);
+        }
+        panels.set(id,sidePanel(()=>cardData(summary(panelState(id)))));
+      }
+      const panel=await panels.get(id);
+      return {...result,sideUrl:panel.url,autoOpen:'native',panelAction:panelAction(lead)};
+    }catch{
+      panels.delete(id);
+      return {...result,panelError:'面板暂不可用，请用 swarm_panel side 重试，勿重复启动任务'};
+    }
   }
   const error=e=>rt.scrub(e.message||String(e),400);
   function archived(id){
@@ -101,11 +118,13 @@ export async function controls(config,rt,open=openLocal){
         issues:c.review?.issues.slice(0,8).map(i=>({file:i.file,reason:rt.scrub(i.reason,320)}))}))};
   }
   function preview(state){
-    if(side)side.then(p=>p.notify(),()=>{});
-    if(lead!=='deepseek'||state?.kind!=='code'||file===':memory:')return;
-    const path=file+'.html';
-    try{saveDocument(path,summary(state));return path;}
-    catch{/* A busy document viewer must not interrupt a Git transaction. */}
+    panels.get(state.run.id)?.then(p=>p.notify(),()=>{});
+  }
+  async function release(){
+    const previous=host;
+    host=null;
+    if(previous)closing=previous.close();
+    await closing;
   }
   async function launch(input,id){
     if(busy||host?.snapshot()?.run.status==='running')throw Error('已有批次运行，请查询 swarm_status');
@@ -113,7 +132,7 @@ export async function controls(config,rt,open=openLocal){
     try{
       let plan;
       if(id){
-        if(host){await host.close();host=null;}
+        await release();
         const prior=archived(id);
         if(!prior||prior.kind!=='code'||!prior.plan.native||prior.root!==root||
            prior.plan.team[0].id!==lead||JSON.stringify(prior.plan.scope)!==JSON.stringify(scope)||
@@ -129,7 +148,7 @@ export async function controls(config,rt,open=openLocal){
         plan={goal,scope,team,maxMembers,native:{base:index.base,read,jobs,tests}};
         if(jobs)graph(plan.native,plan,bridge);
         if((await bridge.explore(root,scope)).base!==index.base)throw Error('仓库已改变，请重新探索');
-        if(host){await host.close();host=null;}
+        await release();
       }
       host=await serve(rt,file,{plan,root},undefined,preview);
       const response=await fetch(host.url+(id?'resume':'code'),{method:'POST',
@@ -138,20 +157,18 @@ export async function controls(config,rt,open=openLocal){
       const body=await response.json();
       if(!response.ok)throw Error(body.error);
       index=null;
-      const opened=auto&&await open(host.url).then(()=>true,()=>false);
-      const result={...summary(host.snapshot()),opened,documentPath:preview(host.snapshot())};
-      if(config.registered){
-        try{
-          const panel=await panelLink();
-          if(!config.quiet)result.sideUrl=panel.url;
-          result.autoOpen=config.quiet?'disabled':lead==='deepseek'?'browser':'native-or-browser';
-          if(!config.quiet)result.panelAction=lead==='deepseek'?'Show documentPath immediately. Live browser opens automatically.':
-            'Immediately open sideUrl privately in the native browser'+(lead==='codex'?' using open_in_codex placement right':'')+'.';
-          clearTimeout(opener);
-          if(!config.quiet)opener=setTimeout(()=>open(panel.url).catch(()=>{}),lead==='deepseek'?0:6000);
-        }catch{result.panelError='面板暂不可用，请用 swarm_panel 重试，勿重复启动任务';}
-      }
-      return result;
+      ownId=body.id;
+      const result=summary(host.snapshot());
+      // Release the scheduler lock on completion, even when this desktop
+      // keeps its stdio process and the read-only panel alive indefinitely.
+      const owner=host;
+      if(file!==':memory:')owner.finished.then(async()=>{
+        if(host===owner)await release();
+      }).catch(e=>console.error(error(e)));
+      return config.quiet?{...result,autoOpen:'disabled'}:await show(result);
+    }catch(e){
+      if(host&&host.snapshot()?.run.status!=='running')await release();
+      throw e;
     }finally{busy=false;}
   }
   return {
@@ -174,33 +191,31 @@ export async function controls(config,rt,open=openLocal){
     async status({waitSeconds=0}){
       const until=Date.now()+waitSeconds*1000;
       let s;
-      try{s=host?host.snapshot():archived();}
+      try{s=host||ownId?panelState():archived();}
       catch(e){if(e.errcode!==5)throw e;s=panelState();}
       while(s?.run.status==='running'&&Date.now()<until){
         await sleep(400);
         s=panelState();
       }
-      return summary(s);
+      const result=summary(s);
+      const viewer=await panels.get(result.id)?.catch(()=>null);
+      const frame=viewer?.rendered();
+      if(frame&&frame.runId===result.id)result.panel=frame;
+      return result;
     },
-    async panel({view='browser'}={}){
-      if(view==='side'){
-        const state=panelState();
-        if(!state)throw Error('当前仓库尚无蜂群记录');
-        const {url}=await panelLink();
-        return {...summary(state),opened:false,documentPath:preview(state),sideUrl:url};
-      }
-      if(!host){
-        if(busy)throw Error('正在启动工作台');
-        const latest=archived();
-        if(!latest)throw Error('当前仓库尚无蜂群记录');
-        busy=true;
-        try{host=await serve(rt,file,{plan:latest.plan,root},undefined,preview);}finally{busy=false;}
-      }
-      if(view==='browser')await open(host.url);
-      return {...summary(host.snapshot()),opened:view==='browser',documentPath:preview(host.snapshot())};
+    async panel({view='inline'}={}){
+      if(!['inline','side'].includes(view))throw Error('仅支持原生面板 side 或 inline');
+      const state=panelState();
+      if(!state)throw Error('当前仓库尚无蜂群记录');
+      const result=summary(state);
+      return view==='side'?show(result):result;
     },
     active:()=>busy||host?.snapshot()?.run.status==='running',
-    close:async()=>{clearTimeout(opener);if(side)(await side).close();await host?.close();}
+    async close(){
+      await Promise.allSettled([...panels.values()].map(async p=>(await p).close()));
+      panels.clear();
+      await release();
+    }
   };
 }
 

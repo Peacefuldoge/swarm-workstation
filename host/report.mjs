@@ -44,5 +44,5 @@ export function report(card,documentMode=false){
       row(label(e.who),esc(e.text),'<small>'+clock(e.t)+'</small>')).join('')+'</div>');
   }
   return html+'<p class="hint">'+(documentMode?'只读快照，重新打开文件可查看更新。':'交付明细始终显示最新状态。')+
-    '可在对话中说「在浏览器打开完整工作台」查看任务正文、管理批次。</p></div>';
+    '如需了解任务详情，请在当前对话中询问主控。</p></div>';
 }

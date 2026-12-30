@@ -4,7 +4,7 @@
 
 ## 启动
 
-使用 Node.js 22.16+ 和 Git。将两个仓库放在同级目录，并切换到两个仓库的 `release/v0.8.0` 分支。只加载可信的 Bridge 代码与客户端配置。从 Workstation 仓库根目录执行以下命令。
+使用 Node.js 22.16+ 和 Git。将两个仓库放在同级目录，并切换到两个仓库的 `release/v0.9.0` 分支。只加载可信的 Bridge 代码与客户端配置。从 Workstation 仓库根目录执行以下命令。
 
 ```powershell
 npm.cmd --prefix ../swarm-bridge ci --omit=dev --ignore-scripts
@@ -25,7 +25,8 @@ node host/chat.mjs antigravity --register --allow-dir D:\Projects --scope src --
 node host/chat.mjs codex --register --allow-dir D:\Projects --scope src --scope tests
 ```
 
-- DeepSeek 桌面版需先启动一次。命令在 `~/.dsh/profiles/desktop/cordis.patch.yml` 追加带标记的 dsh-mcp-client 插件配置，保留原有设置并创建 .bak 备份。支持 DSH_HOME。关闭客户端后可删除 BEGIN 和 END swarm-workstation 之间的整个配置块（包括标记）或恢复备份。若仅希望启动临时原生 Web 对话，执行 `node host/chat.mjs deepseek`。
+- DeepSeek 桌面版需先启动并登录一次。命令用自带的插件管理器将 `host/dsh-workstation` 作为本地链接安装到 desktop 配置，并在 `~/.dsh/profiles/desktop/cordis.patch.yml` 写入带标记的 MCP 配置。修改 YAML 前会保留 .bak 备份，支持 DSH_HOME。重启时请通过「应用 → 退出」完全退出。若使用自定义 CLI，需支持 `plugin --profile desktop add`。临时 Web 对话 `node host/chat.mjs deepseek` 不会安装桌面插件。
+- 卸载 DeepSeek 集成时，先退出客户端，执行 `dsh plugin --profile desktop remove dsh-workstation`，再从上述 YAML 删除 BEGIN 和 END swarm-workstation 之间的整个配置块（包括标记）。移动工作台目录后重新注册。
 - Antigravity 使用 `agy mcp add` 注册，之后可打开原生客户端或运行 `node host/chat.mjs antigravity` 启动已注册的 CLI。用 `agy mcp remove workstation` 解除绑定。
 - Codex 使用 `codex mcp add` 注册。用 `codex mcp remove workstation` 解除。只希望当前终端会话启用时，改用 `node host/chat.mjs codex`。
 - 注册会更新用户级同名条目。`--allow-dir` 可重复传入多个开发目录，不能授权整个盘符。保留 `--root` 可锁定单一仓库，两项互斥。用 `--config` 替代 `--register` 查看配置。Node 或安装路径变更后需要重新注册。
@@ -43,13 +44,14 @@ Bridge 每次调用时查询客户端声明的 MCP roots。只提供一个已授
 
 | swarm_panel 视图 | 行为 |
 | --- | --- |
-| inline | 支持 MCP Apps 的宿主可显示交互工作台。DeepSeek 返回 documentPath，点击文件链接查看无脚本的协作图、依赖、消息摘要、工作流与交付明细。 |
-| side | 返回临时本地只读 URL，供 Codex 或 Antigravity 在内置浏览器展示原版协作图、成员详情、消息筛选、工作流与事件回放。「交付」页显示最新提交与各轮验收结果，不随回放时间变化。 |
-| browser | 打开独立浏览器的完整工作台，可以暂停与续作。 |
+| inline | 仅显式请求时使用。需要宿主支持 MCP Apps 的初始化、工具结果和状态回调。 |
+| side | 重新显示本地只读工作台。桌面浏览器内展示协作图、成员详情、消息筛选、工作流和回放。交付页显示最新提交与各轮验收结果。 |
 
-持久注册下，swarm_start 和 swarm_resume 返回 panelAction 与只读 sideUrl。Codex 和 Antigravity 应立即用原生浏览器打开该地址。如果 6 秒内未收到页面的状态请求，工作台会调用系统浏览器。DeepSeek 直接调用系统浏览器，并提供无脚本的 HTML 文档。注册时加 `--no-open` 可关闭自动打开，仍可按需调用 swarm_panel。临时命令行模式继续使用完整操作页。
+`swarm_start` 和 `swarm_resume` 返回 `sideUrl` 和 `panelAction`。前台 Codex 主控调用 `open_in_codex`，Antigravity 主控调用内置浏览器，DeepSeek 插件使用当前会话的右侧浏览器。前两者依赖客户端提供工具并由主控实际调用。隐藏对话可能排队，访问控制由客户端决定。不会调用系统浏览器。注册时加 `--no-open` 关闭自动请求，仍可显式请求 `swarm_panel` 的 side 视图。临时 CLI 没有桌面侧栏时请直接查询状态。
 
-侧栏通过 Server-Sent Events 接收状态变化通知，拉取最新快照，并保留定期刷新。只展示当前批次的调度摘要，省略任务正文、源码、文件路径、测试日志与审查原文。DeepSeek 的 HTML 文件在保存状态时更新，文档侧栏需要允许读取该文件。不要分享任何本机 URL。切换项目后已有侧栏保持原项目。
+侧栏通过 Server-Sent Events 获取更新通知，并定期拉取最新快照。每个任务绑定独立的只读地址，仅显示调度摘要，省略任务正文、源码、路径、测试日志与审查原文。请勿分享本机地址。批次完成后释放调度器锁，旧侧栏仍可回放。每个项目、每个服务进程保留最近创建的 8 个批次面板。退出进程或重载实现会使旧地址失效。
+
+`swarm_status.panel` 记录本进程最近收到的可见渲染回执，其中 `runId` 为批次，`phase` 和 `status` 为该帧状态，`events` 为事件数，`at` 为接收时间（Unix 毫秒）。页面经过绘制后才回报，浏览器隐藏或处于历史回放时不更新。刚收到的状态可能领先一帧。返回地址、请求排队或读取快照都不能证明页面可见。
 
 从 v0.8 开始，已注册的进程在探索、续作和请求侧栏时检查 Workstation 与 Bridge 的本地源码和界面资源。存在活动批次或其他调用时延后切换。空闲时先加载新实现，再关闭旧服务并释放数据库锁。客户端连接本身、MCP 工具声明和 npm 依赖仍在进程启动时加载，更新这些内容需要重启 MCP 连接。只想迁移旧客户端时可使用 [兼容监视模式](../README.md#升级后仍显示旧的摘要卡)。
 

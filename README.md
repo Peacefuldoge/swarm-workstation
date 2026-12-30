@@ -1,6 +1,6 @@
 # Swarm Workstation · 蜂群工作台
 
-## v0.8.0 启动蜂群时自动打开实时工作台
+## v0.9.0 在原生对话右侧跟踪蜂群
 
 从 DeepSeek Harness、Antigravity 或 Codex 对话中发起开发。主控探索当前仓库、决定 1–8 名成员及文件分工。Workstation 调度独立工作树，执行测试、审查和返工，最后合入本地专用分支。可在授权目录中的不同仓库间切换，无需逐个注册。
 
@@ -32,14 +32,14 @@ git config --get user.email
 $projects = Join-Path $HOME 'Work'
 New-Item -ItemType Directory -Force $projects | Out-Null
 Set-Location $projects
-git clone --branch release/v0.8.0 https://github.com/Peacefuldoge/swarm-bridge.git
-git clone --branch release/v0.8.0 https://github.com/Peacefuldoge/swarm-workstation.git
+git clone --branch release/v0.9.0 https://github.com/Peacefuldoge/swarm-bridge.git
+git clone --branch release/v0.9.0 https://github.com/Peacefuldoge/swarm-workstation.git
 Set-Location swarm-bridge
 npm.cmd ci --omit=dev --ignore-scripts
 Set-Location ../swarm-workstation
 ```
 
-4. 只运行需要的注册命令。先保存正在编辑的内容并关闭相应客户端。命令会更新用户级同名 workstation 配置。DeepSeek 会先备份其插件配置。用 `--config` 替代 `--register` 可以只查看配置。
+4. 先保存工作，完全退出要注册的客户端。按需选择以下命令。它们会更新用户级同名 `workstation` 配置。`--config` 只打印 MCP 配置，不安装插件。
 
 ```powershell
 node host/chat.mjs deepseek --register --allow-dir "$projects"
@@ -47,7 +47,9 @@ node host/chat.mjs antigravity --register --allow-dir "$projects"
 node host/chat.mjs codex --register --allow-dir "$projects"
 ```
 
-多个项目目录可以在一条命令中重复加 `--allow-dir`。省略时只授权当前目录及其子目录。仍可用 `--root D:\Code\OneRepo` 固定到单仓库。用 `--scope src --scope tests` 限制每个仓库中可读写的相对路径，用 `--max-members 3` 限制成员数。默认上限 4 人。v0.5 用户切换到新版后需按上面方式重新注册一次。
+DeepSeek 的注册命令还会使用自带的 `dsh plugin --profile desktop add` 将本仓库的 `host/dsh-workstation` 链接到桌面配置，并在修改 MCP 配置时备份原 YAML。请保持可信的工作台目录和插件路径稳定。仅关闭窗口可能仍驻留托盘，使用「应用 → 退出」后再打开。升级自 v0.8 或更早版本的 DeepSeek 也需运行一次注册。安装器若报告其他插件版本冲突，应先核对其兼容版本。
+
+多个项目目录可以在一条命令中重复加 `--allow-dir`。省略时只授权当前目录及其子目录。仍可用 `--root D:\Code\OneRepo` 固定到单仓库。用 `--scope src --scope tests` 限制每个仓库中可读写的相对路径，用 `--max-members 3` 限制成员数。默认上限 4 人。
 
 5. 打开已注册客户端，选择一个已有提交、可创建同级工作树的项目，在新对话中验证连接。可以用刚克隆的工作台。先试只读请求。
 
@@ -61,26 +63,27 @@ node host/chat.mjs codex --register --allow-dir "$projects"
 
 按界面提示检查本次工具权限。无需手写 task.json 或提前启动网页服务。真实调用消耗模型额度，授权范围内的代码会发给相应厂商，生成的测试会在本机运行，请使用隔离环境。仅把通过审查的提交快进合入 `swarm/…`，不会自行更新原分支或推送。
 
-| 入口 | 如何看进度 |
-| --- | --- |
-| Codex | 主控收到右侧打开指令。若原生页面未及时连接，系统浏览器自动打开。 |
-| Antigravity | 主控收到内置浏览器打开指令，首次访问可能要求确认本机地址。系统浏览器提供后备显示。 |
-| DeepSeek Harness | 自动打开系统浏览器实时页。首次使用原生文档侧栏可点击主控返回的 HTML 链接，文件会随任务更新。 |
-| 完整操作界面 | 对话中要求 swarm_panel 使用 browser 模式，在系统浏览器查看完整工作台、暂停或继续。 |
+在已注册客户端的**前台新对话**启动或继续任务，工作台会请求在原生界面打开。无需点击链接，不会在等待期间启动系统浏览器。首次工具授权与本地地址访问仍由客户端控制。
 
-在 Codex、Antigravity 侧栏或支持 MCP Apps 的客户端中，点击协作图节点查看模型和成员职责，点击连线筛选双方的交接记录。“工作流”可回放事件，“交付”显示最新依赖、提交、测试和审查。DeepSeek 文档将这些信息展开为静态图表。内嵌视图只展示调度摘要，查看任务正文和管理历史批次请用完整操作界面。
+| 客户端 | 打开方式与条件 |
+| --- | --- |
+| DeepSeek Harness | 桌面插件监听当前会话的 Workstation 工具结果，直接展开右侧浏览器。在同一会话重开同一任务会复用标签。实测桌面版 0.4.0-rc.2。 |
+| Antigravity | 主控调用内置浏览器显示右侧工作台。若出现访问本机地址的提示，核对目标后按客户端要求授权。 |
+| Codex | 主控通过 `open_in_codex` 在当前对话右侧展示。隐藏对话可能排队，切回该对话才能显示。 |
+
+三端使用同一只读界面。**协作图**展示主控、成员、模型和直接通信，点击节点或连线可以查看详情。**消息**可以按双方筛选。**工作流**可以回放执行过程，点击「最新」返回实时位置。**交付**展示任务依赖、提交、测试、审查和合并结果。回放不会改变交付结果。
 
 **测试依赖**按工程安装。Node 使用内置测试。Python 示例需 Python 3.10+ 和 unittest。Rust 需 Cargo、Rust 编译器、系统链接器及本地已缓存的依赖。可用 `SWARM_PYTHON`、`SWARM_CARGO` 指定程序。客户端找不到时检查 `SWARM_AGY`、`SWARM_CODEX` 或 `SWARM_DSH_BIN`，让桌面程序继承设置后再启动。若 Antigravity 未发现工具，检查「插件 → 已安装 → MCP 服务器」中 workstation 是否就绪并启用了五个工具，再开新对话。
 
-注册模式的启动和续作都会创建只读页面，无需另行调用 swarm_panel。浏览器通过服务器推送接收变化，并定期检查新状态。Codex 和 Antigravity 等待 6 秒，若没有收到侧栏的首次状态请求就尝试打开系统浏览器。原生请求排队或等待授权时可能出现两个页面，两个页面跟踪同一任务。可用 `--no-open` 注册以关闭自动打开。
+启动后工作台通过 SSE 接收更新，另有 2 秒轮询和切回前台时的刷新。若面板被关闭，在对话里说「重新打开当前蜂群的原生侧栏，不要重新启动任务」。可用 `swarm_status` 的 `panel` 核对最近一次可见渲染的批次、阶段和事件数。若主控没有执行打开动作、宿主不支持内置浏览器或访问被拒绝，开发仍可继续。工作台不会尝试外部浏览器。注册时加 `--no-open` 可关闭自动请求。
 
-[原生连接、模型、卸载与恢复](host/README.md#原生对话) · [本版桌面实测记录](docs/validation-v0.8.md) · [上一版桌面验收](docs/validation-v0.7.md)
+[原生连接、模型、卸载与恢复](host/README.md#原生对话) · [本版桌面实测记录](docs/validation-v0.9.md) · [上一版桌面验收](docs/validation-v0.8.md)
 
 ### 升级后仍显示旧的摘要卡
 
-两个仓库都切到 `release/v0.8.0`，按安装步骤更新 Bridge 依赖。v0.6 以来的注册路径没有变化时无需重新注册。首次从旧版升级，请在任务结束后重启 workstation MCP 服务或客户端。若旧对话报 Transport closed，请新开项目对话。请勿批量终止 Node 进程。
+将两个仓库都切到 `release/v0.9.0` 并更新 Bridge 依赖。DeepSeek 需按上方步骤注册桌面插件。Codex 和 Antigravity 的注册路径与范围未变化时无需重新注册。先等待活动批次结束，再完整重启客户端以刷新 MCP 工具声明。停止旧版 `preview --watch` 监视器。若旧对话报 Transport closed，请新开项目对话。请勿批量终止 Node 进程。
 
-本版起，注册进程在项目探索、续作或打开侧栏时检查本地实现文件。若工作台仍在执行任务，等批次结束后在下次上述操作时切换。MCP 协议本身、依赖或注册选项发生变化时仍需重启连接。旧地址可能失效，请在对话中重新请求工作台。
+从 v0.8 开始，注册进程在项目探索、续作或打开侧栏时检查本地实现文件。若工作台仍在执行任务，等批次结束后在下次上述操作时切换。MCP 协议本身、依赖或注册选项发生变化时仍需重启连接。旧地址可能失效，请在对话中重新请求工作台。
 
 如需保留当前进程，在 Workstation 根目录运行对应的一条命令。把项目路径换成实际 Git 根目录。使用过自定义 `--scope` 或 `--max-members` 的用户需传入与注册时相同的选项。
 
@@ -92,9 +95,13 @@ node host/preview.mjs deepseek --root D:\Projects\MyRepo
 
 前两条会打印临时只读地址，在客户端内置浏览器打开即可跟踪该项目最近的代码批次，按 Ctrl+C 停止。最后一条重新生成本地 HTML 快照，在 DeepSeek 文档预览中重新读取。以上命令只读任务库，不调用模型，不重跑开发。请勿分享本机地址或快照。
 
-不能立即重启旧客户端时，可在上述命令末尾加 `--watch` 并保持终端运行。它会跟踪单个项目和主控，发现运行中的新批次时打开浏览器。只在迁移期间使用，恢复新版连接后按 Ctrl+C 停止，避免重复打开。
+诊断期间可在上述命令末尾加 `--watch` 监视单个项目最近的批次。命令仅报告状态和本地地址，不会打开网页。日常使用无需启动监视器。
 
-### 本版新增的统计函数
+### v0.9 的指标导出
+
+本次三端协作新增 `tools/metrics_xml.py`、`metrics_yaml.py`、`metrics_prometheus.py`、`metrics_env.py` 与 `metrics_properties.py`。每个模块提供同名函数，输入统计 JSON 字符串，输出对应格式的文本。复用 `tools.validate_metrics.validate`，无效输入抛出 `ValueError`，无需第三方 Python 包。
+
+### v0.8 的统计函数
 
 各函数位于同名的 `tools/metrics_*.py` 模块，参数为统计 JSON 字符串。无效输入抛出 ValueError。
 

@@ -1,7 +1,7 @@
 // Follow an existing native run without taking the scheduler's ownership lock.
 import {DatabaseSync} from 'node:sqlite';
 import {existsSync} from 'node:fs';
-import {binding,openLocal} from './native.mjs';
+import {binding} from './native.mjs';
 import {sidePanel,saveDocument} from './card.mjs';
 import {progress,visual,cardData} from './progress.mjs';
 
@@ -33,7 +33,7 @@ if(!watch&&config.lead==='deepseek'){
   console.log(config.file+'.html');
   db.close();
 }else{
-  let last='',running='',tick;
+  let last='',tick;
   const side=await sidePanel(()=>cardData(latest()));
   console.log(side.url);
   function update(){
@@ -41,12 +41,6 @@ if(!watch&&config.lead==='deepseek'){
     const key=[s.id,s.sequence,s.status,s.phase].join('/');
     if(last===key||s.status==='idle')return;
     last=key;
-    if(s.status==='running'){
-      if(running!==s.id&&!config.quiet){
-        running=s.id;
-        openLocal(side.url).catch(()=>{running='';console.error('请手动打开上方只读地址');});
-      }
-    }else running='';
     side.notify();
     console.log(new Date().toISOString(),s.status,s.phase,s.sequence,s.commits.length);
     if(config.lead==='deepseek')saveDocument(config.file+'.html',s);
